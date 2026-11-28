@@ -34,6 +34,7 @@ export const SYNCED_COLLECTIONS = [
   { collection: 'wishlist', storageKey: '@diarybyte_wishlist' },
   { collection: 'fnotrades', storageKey: '@diarybyte_fnotrades' },
   { collection: 'fnosettings', storageKey: '@diarybyte_fnosettings' },
+  { collection: 'training', storageKey: '@diarybyte_training' },
 ];
 
 // Section names for "Items waiting for sync".
@@ -65,6 +66,7 @@ export const COLLECTION_LABELS = {
   wishlist: 'My Wishlist',
   fnotrades: 'F&O paper trades',
   fnosettings: 'F&O settings',
+  training: 'Trading training',
 };
 
 // ------- sync status events -------

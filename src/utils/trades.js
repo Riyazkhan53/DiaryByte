@@ -38,7 +38,7 @@ export const EXIT_REASONS = [
   { key: 'manual', label: 'Closed early' },
 ];
 
-export const exitReasonLabel = (key) => EXIT_REASONS.find((r) => r.key === key)?.label || 'Closed';
+export const exitReasonLabel = (key) => (key === 'eod' ? 'Squared off at 3:20 PM' : EXIT_REASONS.find((r) => r.key === key)?.label || 'Closed');
 
 const direction = (trade) => (trade.side === 'short' ? -1 : 1);
 

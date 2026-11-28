@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, SafeAreaView } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, SafeAreaView, View } from 'react-native';
+import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import AiChat from '../../components/ai/AiChat';
 import Demat from '../../components/trading/Demat';
@@ -14,6 +15,8 @@ import { marketConfig } from '../../utils/engineMarket';
 import { useTheme } from '../../hooks/useTheme';
 import { useSyncedCollection } from '../../hooks/useSyncedCollection';
 import HScroll from '../../components/HScroll';
+import { confirmAction } from '../../utils/confirm';
+import { BLOCKED_MESSAGE, TRAINING_KEY, activeTraining } from '../../utils/training';
 
 const TRADES_KEY = '@diarybyte_trades';
 
@@ -25,10 +28,23 @@ const makeId = () => `${Date.now().toString()}-${Math.random().toString(36).slic
  */
 export default function TradingScreen() {
   const { theme } = useTheme();
-  const { items: trades, synced, persist, pulling, pullInfo, pullNow } = useSyncedCollection(
+  const { items: allTrades, synced, persist: persistAll, pulling, pullInfo, pullNow } = useSyncedCollection(
     'trades',
     TRADES_KEY
   );
+  // Trading Training's practice trades live in the same collection but are
+  // shown (and changed) only in Trading Training.
+  const trades = allTrades.filter((t) => !t.training);
+  const persist = (list) => persistAll([...list, ...allTrades.filter((t) => t.training)]);
+  const { items: trainingRuns } = useSyncedCollection('training', TRAINING_KEY);
+  const training = activeTraining(trainingRuns);
+  // While training runs, no new trades here (Signals, the scanner and its
+  // demo trades carry on, so the engine keeps learning).
+  const blocked = () => {
+    if (!training) return false;
+    confirmAction('Training in progress', BLOCKED_MESSAGE, 'Go to training', () => router.push('/training'));
+    return true;
+  };
   const { items: configDocs } = useSyncedCollection('tradingconfig', '@diarybyte_tradingconfig');
   // Engine screens (Signals, History) show one market at a time: India or US.
   const [engineMarket, setEngineMarket] = useState('NSE');
@@ -58,6 +74,7 @@ export default function TradingScreen() {
   // "Paper trade this" on a Setup Check: long on BUY, short on SELL. With the
   // intraday engine's plan, its entry, stop, target and quantity too.
   const tradeFromCheck = (check) => {
+    if (blocked()) return;
     const plan = check.plan;
     setTab('open');
     showForm({
@@ -76,6 +93,7 @@ export default function TradingScreen() {
 
   // "Paper trade this plan myself" from Signals: the engine's plan, prefilled.
   const tradeFromSignal = (draft) => {
+    if (blocked()) return;
     setTab('open');
     showForm(draft);
   };
@@ -125,6 +143,16 @@ export default function TradingScreen() {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: 'transparent' }]}>
       <Header title="My Trading" subtitle="Setup checks, intraday signals and paper trades" />
+      {training ? (
+        <TouchableOpacity onPress={() => router.push('/training')} style={[styles.banner, { backgroundColor: '#5B3FBF18', borderColor: '#5B3FBF55' }]} accessibilityLabel="Open Trading Training">
+          <Ionicons name="school-outline" size={18} color="#5B3FBF" />
+          <View style={styles.bannerText}>
+            <Text style={[styles.bannerTitle, { color: theme.text }]}>Training in progress: new trades are paused here</Text>
+            <Text style={[styles.bannerSub, { color: theme.textSecondary }]}>Signals and the engine keep running. Tap to open Trading Training.</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+        </TouchableOpacity>
+      ) : null}
 
       {tab === 'setup' ? (
         <SetupCheck header={tabBar} onPaperTrade={tradeFromCheck} trades={trades} />
@@ -138,7 +166,7 @@ export default function TradingScreen() {
           trades={trades}
           persist={persist}
           sync={sync}
-          onNew={() => showForm(null)}
+          onNew={() => !blocked() && showForm(null)}
           onEdit={showForm}
           config={config}
         />
@@ -179,6 +207,10 @@ export default function TradingScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  banner: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 14, padding: 10, marginHorizontal: 16, marginBottom: 8 },
+  bannerText: { flex: 1 },
+  bannerTitle: { fontSize: 13, fontWeight: '700' },
+  bannerSub: { fontSize: 11, marginTop: 1 },
   tabs: { flexGrow: 0, borderRadius: 12, marginBottom: 12 },
   tabsInner: { padding: 3, gap: 2 },
   tab: { flexDirection: 'row', gap: 4, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center' },

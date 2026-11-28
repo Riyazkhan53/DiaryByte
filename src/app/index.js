@@ -17,6 +17,7 @@ import { netWorth, upcomingItems } from '../utils/dashboard';
 import TripAlarmCard from '../components/TripAlarmCard';
 import IpoHomeCards from '../components/IpoHomeCards';
 import StockInfoHomeCards from '../components/StockInfoHomeCards';
+import TrainingHomeCard from '../components/TrainingHomeCard';
 
 const TABS = [
   {
@@ -363,6 +364,7 @@ export default function Dashboard() {
           ))}
           <IpoHomeCards theme={theme} />
           <StockInfoHomeCards />
+          <TrainingHomeCard />
           {soonTickets.map((ticket) => {
             const type = ticketType(ticket.type);
             return (
