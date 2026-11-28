@@ -23,6 +23,11 @@ const wantsAutoClose = (t) => t && t.status !== 'closed' && t.autoClose !== fals
 
 /** The IST calendar date (the app's dates are Indian). */
 const istDate = (now = Date.now()) => new Date(now + 330 * 60000).toISOString().slice(0, 10);
+const istMinutes = (now = Date.now()) => {
+  const d = new Date(now + 330 * 60000);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+};
+const SQUARE_OFF_MIN = 15 * 60 + 20;
 
 /**
  * Close the open paper trades of a market ('NSE' | 'US') whose target or stop
@@ -37,11 +42,14 @@ async function autoClosePaperTrades(market, { quotesFn = getQuotes, now = Date.n
   for (const t of open) {
     const q = quotes?.[String(t.symbol).toUpperCase()] || quotes?.[t.symbol];
     if (!q || q.stale) continue;
-    const hit = levelHit(t, q.price);
+    let hit = levelHit(t, q.price);
+    // Training trades are intraday: squared off at 3:20 PM IST (or at the
+    // next check if one was left open overnight), like a broker's MIS.
+    if (!hit && t.training && market !== 'US' && (istMinutes(now) >= SQUARE_OFF_MIN || (t.entryDate && t.entryDate < istDate(now)))) hit = 'eod';
     if (!hit) continue;
     const change = {
       status: 'closed',
-      exitPrice: hit === 'stop' ? t.stopLoss : t.target,
+      exitPrice: hit === 'stop' ? t.stopLoss : hit === 'target' ? t.target : q.price,
       exitDate: istDate(now),
       exitReason: hit,
       closedBy: 'auto',

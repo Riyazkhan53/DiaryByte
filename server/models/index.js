@@ -102,6 +102,10 @@ const COLLECTIONS = {
       'createdAt', 'updatedAt',
     ],
   },
+  // Trading training runs: paper trading for a set number of days, then a verdict.
+  training: {
+    fields: ['id', 'status', 'market', 'startDate', 'endDate', 'targetDays', 'tradesPerDay', 'capital', 'riskPct', 'result', 'completedAt', 'createdAt', 'updatedAt'],
+  },
   fnosettings: {
     fields: ['id', 'capital', 'riskPct', 'marginPct', 'riskFreePct', 'autoClose', 'lots', 'updatedAt'],
   },
@@ -439,6 +443,12 @@ const COLLECTIONS = {
       // auto-close at target / stop-loss (on unless false), and who closed it ('auto')
       'autoClose',
       'closedBy',
+      // Trading training: the training run's id, and what the engine said at entry
+      'training',
+      'engineState',
+      'engineSide',
+      'engineScore',
+      'engineAgreed',
       'createdAt',
       'updatedAt',
     ],

@@ -17,6 +17,7 @@ const COLLECTIONS = [
   'wishlist',
   'fnotrades',
   'fnosettings',
+  'training',
   'vaultlock',
   'todo',
   'expenditure',
