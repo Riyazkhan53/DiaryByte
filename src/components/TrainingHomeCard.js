@@ -13,11 +13,9 @@ export default function TrainingHomeCard() {
   const run = activeTraining(runs);
   if (!run) return null;
   const p = trainingProgress(run, trades, todayKey());
-  const sub = !p.started
-    ? `Starts ${run.startDate}`
-    : p.finished
-      ? 'Training days are over: open it to get your result'
-      : `Day ${p.day} of ${p.of} · ${p.todayCount}/${run.tradesPerDay} trades today${p.open.length ? ` · ${p.open.length} open` : ''}`;
+  const sub = p.finished
+    ? 'All training days done: open it to get your result'
+    : `${p.day} of ${p.of} days traded · ${p.todayCount}/${run.tradesPerDay} trades today${p.open.length ? ` · ${p.open.length} open` : ''}`;
   return (
     <TouchableOpacity style={styles.wrap} onPress={() => router.push('/training')} activeOpacity={0.8} accessibilityLabel="Open Trading Training">
       <LinearGradient colors={['#5B3FBF', '#7F7FD5']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.banner}>

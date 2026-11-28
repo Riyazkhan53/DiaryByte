@@ -70,7 +70,7 @@ function ResultCard({ run, theme }) {
         <View style={styles.flex}>
           <Text style={[styles.resultLabel, { color }]}>{r.label}</Text>
           <Text style={[styles.tiny, { color: theme.textMuted }]}>
-            {run.startDate} → {run.endDate} · {run.targetDays} days · ₹{run.capital.toLocaleString('en-IN')}
+            {run.startDate} → {String(run.completedAt || '').slice(0, 10)} · {run.targetDays} days · ₹{run.capital.toLocaleString('en-IN')}
           </Text>
         </View>
         <View style={[styles.scoreBubble, { borderColor: color }]}>
@@ -280,8 +280,10 @@ export default function TrainingScreen() {
           <>
             <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
               <View style={styles.rowBetween}>
-                <Text style={[styles.h2, { color: theme.text }]}>{progress.started ? `Day ${progress.day} of ${progress.of}` : `Starts ${run.startDate}`}</Text>
-                <Text style={[styles.tiny, { color: theme.textMuted }]}>till {run.endDate}</Text>
+                <Text style={[styles.h2, { color: theme.text }]}>
+                  {progress.day} of {progress.of} days traded
+                </Text>
+                <Text style={[styles.tiny, { color: theme.textMuted }]}>only days you trade count</Text>
               </View>
               <View style={[styles.track, { backgroundColor: theme.surfaceAlt }]}>
                 <View style={[styles.fill, { width: `${Math.round((progress.day / progress.of) * 100)}%`, backgroundColor: PURPLE }]} />

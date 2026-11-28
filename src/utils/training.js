@@ -5,7 +5,9 @@
 //
 // A training run (collection "training"):
 // { id, status: 'active' | 'completed' | 'stopped', market: 'NSE', startDate,
-//   endDate, targetDays, tradesPerDay, capital, riskPct, result?, completedAt? }
+//   targetDays, tradesPerDay, capital, riskPct, result?, completedAt? }
+// A training day counts only when you trade on it: 20 target days are 20
+// days with at least one training trade, however long that takes.
 // Its trades are paper trades in "trades" with training: <run id>, plus what
 // the engine said at entry: engineState, engineSide, engineScore, engineAgreed.
 
@@ -15,6 +17,9 @@ import { tradeCosts, tradePnl, rMultiple } from './trades';
 export const TRAINING_KEY = '@diarybyte_training';
 export const DAY_CHOICES = [5, 10, 15, 20, 30];
 export const TRADES_PER_DAY_CHOICES = [1, 2, 3, 5];
+// Limits for a custom number.
+export const MAX_DAYS = 250;
+export const MAX_TRADES_PER_DAY = 20;
 export const DEFAULT_RISK_PCT = 1;
 export const BLOCKED_MESSAGE = 'Please complete the training and come. Your training is running: take practice trades in Trading Training. Signals and the engine keep running and learning.';
 
@@ -55,13 +60,11 @@ export function tradingDaysBetween(a, b) {
 
 /** A new training run. */
 export function newTraining({ targetDays, tradesPerDay, capital, riskPct = DEFAULT_RISK_PCT }, today, now = new Date().toISOString()) {
-  const startDate = nextTradingDay(today);
   return {
     id: `training-${Date.now().toString(36)}`,
     status: 'active',
     market: 'NSE',
-    startDate,
-    endDate: endDateFor(startDate, targetDays),
+    startDate: today,
     targetDays,
     tradesPerDay,
     capital,
@@ -75,22 +78,32 @@ export const activeTraining = (runs) => (runs || []).find((r) => r.status === 'a
 export const trainingTrades = (trades, run) => (trades || []).filter((t) => run && t.training === run.id);
 const tradeDay = (t) => t.entryDate || String(t.createdAt || '').slice(0, 10);
 
+/** The days you traded in a run (each counts as one training day), oldest first. */
+export function tradedDays(run, trades) {
+  return [...new Set(trainingTrades(trades, run).map(tradeDay).filter(Boolean))].sort();
+}
+
 /**
- * Where a run stands on `today`: { day, of, started, finished, todayCount,
- * left (trades left today), canTrade, why, open, closed }.
- * `finished` is true once the last day is over (after 3:30 PM IST, or a later day).
+ * Where a run stands on `today`: { day (days traded so far), of, started,
+ * finished, todayCount, left (trades left today), canTrade, why, open, closed }.
+ * Only days with a trade count. `finished`: all target days traded, nothing
+ * open, and the last of them is over (a later day, after 3:30 PM, or its
+ * trades all used).
  */
 export function trainingProgress(run, trades, today, minutesNow = 0) {
   const list = trainingTrades(trades, run);
-  const started = today >= run.startDate;
-  const day = started ? Math.min(run.targetDays, tradingDaysBetween(run.startDate, today)) : 0;
-  const finished = today > run.endDate || (today === run.endDate && minutesNow >= 15 * 60 + 30);
+  const days = tradedDays(run, trades);
+  const started = true;
+  const day = Math.min(run.targetDays, days.length);
   const todayCount = list.filter((t) => tradeDay(t) === today).length;
   const left = Math.max(0, run.tradesPerDay - todayCount);
   const open = list.filter((t) => t.status !== 'closed');
+  const allDays = days.length >= run.targetDays;
+  const lastDay = days[days.length - 1];
+  const finished = allDays && !open.length && (lastDay < today || minutesNow >= 15 * 60 + 30 || !left);
   let why = null;
-  if (!started) why = `Training starts on ${run.startDate}`;
-  else if (finished) why = 'The training days are over: get your result';
+  if (finished) why = 'All your training days are done: get your result';
+  else if (allDays && lastDay !== today) why = `All ${run.targetDays} training days are traded. Close the open trades to get your result.`;
   else if (!isTradingDay(today)) why = 'Markets are closed today';
   else if (!left) why = `Today's ${run.tradesPerDay} trade${run.tradesPerDay > 1 ? 's are' : ' is'} done. Stopping at your limit is part of the training.`;
   return { day, of: run.targetDays, started, finished, todayCount, left, canTrade: !why, why, open, closed: list.filter((t) => t.status === 'closed') };
@@ -150,12 +163,17 @@ export function trainingResult(run, trades) {
   });
   const maxDrawdownPct = round2((maxDd / run.capital) * 100);
   const activeDays = new Set(rows.map((x) => tradeDay(x.t))).size;
+  const byDay = {};
+  rows.forEach((x) => {
+    byDay[tradeDay(x.t)] = (byDay[tradeDay(x.t)] || 0) + x.net;
+  });
+  const worstDayPct = round2((Math.min(0, ...Object.values(byDay)) / run.capital) * 100);
   const agreed = rows.filter((x) => x.t.engineAgreed === true).length;
   const agreedPct = n ? Math.round((agreed / n) * 100) : 0;
   const winRate = n ? Math.round((wins.length / n) * 100) : 0;
   const returnPct = round2((net / run.capital) * 100);
   const cutEarly = wins.filter((x) => x.t.exitReason === 'manual' && x.r != null && x.r < 1).length;
-  const stats = { trades: n, planned, wins: wins.length, losses: losses.length, winRate, net, returnPct, profitFactor, avgR, avgLossR, maxDrawdownPct, activeDays, agreedPct, cutEarly };
+  const stats = { trades: n, planned, wins: wins.length, losses: losses.length, winRate, net, returnPct, profitFactor, avgR, avgLossR, maxDrawdownPct, activeDays, agreedPct, cutEarly, worstDayPct };
 
   const minTrades = Math.max(5, Math.ceil(planned * 0.5));
   const pct = (x) => `${x}%`;
@@ -167,7 +185,7 @@ export function trainingResult(run, trades) {
     { id: 'drawdown', weight: 15, label: 'Biggest fall under 10% of capital', value: `${maxDrawdownPct}%`, pass: maxDrawdownPct < 10, tip: 'A losing streak took too much. Keep risk at 1% a trade and stop for the day after two losses.' },
     { id: 'losses', weight: 10, label: 'Losses kept to the stop-loss', value: avgLossR == null ? 'No losses' : `avg ${avgLossR}R`, pass: avgLossR == null || avgLossR >= -1.2, tip: 'Losing trades lost more than planned. Never move a stop further away; exit when it is hit.' },
     { id: 'engine', weight: 10, label: 'Followed the engine (70% or more)', value: pct(agreedPct), pass: agreedPct >= 70, tip: 'Most trades went against the engine’s signal. The training is to learn the setup: take its BUY / SELL entries and skip the rest.' },
-    { id: 'consistency', weight: 10, label: 'Traded on most days (60% or more)', value: `${activeDays} of ${run.targetDays} days`, pass: activeDays >= Math.ceil(run.targetDays * 0.6), tip: 'Missed too many days. Real trading needs a routine: check the signals at the same times every day.' },
+    { id: 'consistency', weight: 10, label: 'Steady every day (no day lost over 3%)', value: `worst day ${worstDayPct}%`, pass: worstDayPct > -3, tip: 'One bad day wiped out a lot. Stop for the day after two losses, and never add trades to win it back.' },
   ];
   const score = checks.reduce((s, c) => s + (c.pass ? c.weight : 0), 0);
   const must = ['sample', 'profit', 'pf', 'drawdown'];
