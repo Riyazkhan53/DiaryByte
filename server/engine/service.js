@@ -76,6 +76,8 @@ async function getConfig(market = 'NSE') {
   // are opt-in.
   cfg.alertExits = doc?.alertExits === true;
   cfg.alertSummary = doc?.alertSummary === true;
+  // New buybacks / corporate actions in your stocks (Stock Info & News): on unless turned off.
+  cfg.alertCorp = doc?.alertCorp !== false;
   return cfg;
 }
 

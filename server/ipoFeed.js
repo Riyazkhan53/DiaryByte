@@ -25,6 +25,9 @@ function parseDate(text) {
   if (m) return `${m[1]}-${m[2]}-${m[3]}`;
   m = s.match(/^(\d{1,2})[\s\-/]([A-Za-z]{3})[A-Za-z]*[\s\-/,]+(\d{4})/);
   if (m && MONTHS[m[2].toLowerCase()]) return `${m[3]}-${pad(MONTHS[m[2].toLowerCase()])}-${pad(m[1])}`;
+  // "Dec 5, 2026", "Wed, Dec 5, 2026"
+  m = s.match(/^(?:[A-Za-z]{3},?\s+)?([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/);
+  if (m && MONTHS[m[1].toLowerCase()]) return `${m[3]}-${pad(MONTHS[m[1].toLowerCase()])}-${pad(m[2])}`;
   m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (m) return `${m[3]}-${pad(m[2])}-${pad(m[1])}`;
   return null;
@@ -444,4 +447,8 @@ async function fetchFreeIpos({ fetchImpl = globalThis.fetch, today = new Date(Da
   return { ipos, source: nse.ipos ? (gmp.rows.length ? 'nse+gmp' : 'nse') : 'gmp', gmpSource: gmp.source, nseOk: !!nse.ipos, errors };
 }
 
-module.exports = { fetchFreeIpos, _test: { parseDate, parsePriceBand, fromNseRow, parseCategories, parseGmpTables, matchGmp, addWorkingDays, deepNum, dateRange, cellDate, cleanName, fromGmpRow, resetNse: () => (nseDownUntil = 0) } };
+module.exports = {
+  fetchFreeIpos,
+  // Shared with the stock-info feed (corporate actions).
+  shared: { UA, nseJson, parseDate, pick, rowsOf, num, htmlText: text },
+  _test: { parseDate, parsePriceBand, fromNseRow, parseCategories, parseGmpTables, matchGmp, addWorkingDays, deepNum, dateRange, cellDate, cleanName, fromGmpRow, resetNse: () => (nseDownUntil = 0) } };

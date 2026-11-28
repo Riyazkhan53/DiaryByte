@@ -16,6 +16,7 @@ import { currentMonthKey } from '../utils/debts';
 import { netWorth, upcomingItems } from '../utils/dashboard';
 import TripAlarmCard from '../components/TripAlarmCard';
 import IpoHomeCards from '../components/IpoHomeCards';
+import StockInfoHomeCards from '../components/StockInfoHomeCards';
 
 const TABS = [
   {
@@ -121,6 +122,14 @@ const TABS = [
     icon: 'rocket-outline',
     route: '/ipos',
     gradient: ['#34C759', '#0E8A6A'],
+  },
+  {
+    key: 'stockinfo',
+    label: 'Stock Info & News',
+    description: 'Buybacks, record dates & news for your stocks',
+    icon: 'newspaper-outline',
+    route: '/stock-info',
+    gradient: ['#43C6AC', '#191654'],
   },
   {
     key: 'balance',
@@ -353,6 +362,7 @@ export default function Dashboard() {
             </View>
           ))}
           <IpoHomeCards theme={theme} />
+          <StockInfoHomeCards />
           {soonTickets.map((ticket) => {
             const type = ticketType(ticket.type);
             return (

@@ -269,6 +269,17 @@ export function fetchIpoNews(name) {
   return request(`/api/ipos/news?name=${encodeURIComponent(name)}`);
 }
 
+// ------- Stock Info & News -------
+
+/**
+ * Upcoming buybacks / corporate actions and news for your stocks:
+ * { actions, news, stocks, sources, fetchedAt, newsAt, refreshing }.
+ * `refresh` waits for a fresh read of NSE, BSE, Chittorgarh and Google News.
+ */
+export function fetchStockInfo(refresh = false) {
+  return request(`/api/stockinfo${refresh ? '?refresh=1' : ''}`);
+}
+
 /**
  * Read a ticket with AI on the server: { text?, image? (data URI) } →
  * { found, fields: { type, title, from, to, venue, date, time, seat, bookingRef, note } }.
