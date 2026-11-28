@@ -254,4 +254,23 @@ async function getIntradayCandles(symbol, intervalMin, rangeOverride) {
   }));
 }
 
-module.exports = { getQuotes, getCandles, getIntradayCandles, getIntradayBundle, searchSymbols, isSymbol, getUsdInrOn };
+/**
+ * Daily candles over `range` (default a year) without the extra live-quote
+ * call, for bulk scans like the stock screener: { symbol, name, candles }.
+ */
+async function getDailyHistory(symbol, range = '1y') {
+  if (!isSymbol(symbol)) throw new Error('Bad symbol');
+  const key = symbol.toUpperCase();
+  const body = await getJson(`${CHART_URL}${encodeURIComponent(key)}?range=${range}&interval=1d`);
+  const result = body?.chart?.result?.[0];
+  const q = result?.indicators?.quote?.[0] || {};
+  const byDay = new Map();
+  (result?.timestamp || []).forEach((t, i) => {
+    const c = { t: new Date(t * 1000).toISOString(), open: q.open?.[i], high: q.high?.[i], low: q.low?.[i], close: q.close?.[i], volume: q.volume?.[i] };
+    if (c.close > 0) byDay.set(exchangeDay(c.t, result.meta?.gmtoffset), c);
+  });
+  if (!byDay.size) throw new Error('No price history');
+  return { symbol: key, name: result.meta?.longName || result.meta?.shortName || null, candles: [...byDay.values()] };
+}
+
+module.exports = { getDailyHistory, getQuotes, getCandles, getIntradayCandles, getIntradayBundle, searchSymbols, isSymbol, getUsdInrOn };
