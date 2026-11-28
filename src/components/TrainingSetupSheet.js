@@ -3,33 +3,69 @@ import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, Te
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../hooks/useTheme';
 import { todayKey } from '../utils/autopay';
-import { DAY_CHOICES, DEFAULT_RISK_PCT, TRADES_PER_DAY_CHOICES, endDateFor, newTraining, nextTradingDay } from '../utils/training';
+import { DAY_CHOICES, DEFAULT_RISK_PCT, MAX_DAYS, MAX_TRADES_PER_DAY, TRADES_PER_DAY_CHOICES, newTraining } from '../utils/training';
 
 const PURPLE = '#5B3FBF';
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const nice = (k) => `${Number(k.slice(8))} ${MONTHS[Number(k.slice(5, 7)) - 1]}`;
+const toInt = (t) => Math.round(Number(String(t).replace(/[^\d]/g, '')) || 0);
 
-function Choices({ options, value, onChange, suffix, theme }) {
+/** Preset chips plus "Custom" with a number box. `value` is the number in use. */
+function Choices({ options, value, onChange, suffix, max, unit, theme }) {
+  const [custom, setCustom] = useState(!options.includes(value));
+  const [text, setText] = useState(options.includes(value) ? '' : String(value));
   return (
-    <View style={styles.choices}>
-      {options.map((o) => {
-        const on = o === value;
-        return (
-          <TouchableOpacity
-            key={o}
-            onPress={() => onChange(o)}
-            style={[styles.choice, { backgroundColor: on ? PURPLE : theme.surfaceAlt, borderColor: on ? PURPLE : 'transparent' }]}
-            accessibilityRole="button"
-            accessibilityState={{ selected: on }}
-          >
-            <Text style={[styles.choiceText, { color: on ? '#FFF' : theme.text }]}>
-              {o}
-              {suffix}
-            </Text>
-          </TouchableOpacity>
-        );
-      })}
-    </View>
+    <>
+      <View style={styles.choices}>
+        {options.map((o) => {
+          const on = !custom && o === value;
+          return (
+            <TouchableOpacity
+              key={o}
+              onPress={() => {
+                setCustom(false);
+                onChange(o);
+              }}
+              style={[styles.choice, { backgroundColor: on ? PURPLE : theme.surfaceAlt, borderColor: on ? PURPLE : 'transparent' }]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+            >
+              <Text style={[styles.choiceText, { color: on ? '#FFF' : theme.text }]}>
+                {o}
+                {suffix}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+        <TouchableOpacity
+          onPress={() => {
+            setCustom(true);
+            onChange(toInt(text));
+          }}
+          style={[styles.choice, { backgroundColor: custom ? PURPLE : theme.surfaceAlt, borderColor: custom ? PURPLE : 'transparent' }]}
+          accessibilityRole="button"
+          accessibilityState={{ selected: custom }}
+        >
+          <Text style={[styles.choiceText, { color: custom ? '#FFF' : theme.text }]}>Custom</Text>
+        </TouchableOpacity>
+      </View>
+      {custom ? (
+        <View style={[styles.inputRow, { borderColor: theme.border, backgroundColor: theme.surfaceAlt }]}>
+          <TextInput
+            value={text}
+            onChangeText={(t) => {
+              setText(t.replace(/[^\d]/g, ''));
+              onChange(toInt(t));
+            }}
+            keyboardType="number-pad"
+            placeholder={`1 – ${max}`}
+            placeholderTextColor={theme.textMuted}
+            autoFocus
+            style={[styles.input, { color: theme.text }]}
+            accessibilityLabel={`Custom ${unit}`}
+          />
+          <Text style={[styles.rupee, { color: theme.textMuted }]}>{unit}</Text>
+        </View>
+      ) : null}
+    </>
   );
 }
 
@@ -40,10 +76,10 @@ export default function TrainingSetupSheet({ visible, onClose, onStart }) {
   const [perDay, setPerDay] = useState(2);
   const [capital, setCapital] = useState('100000');
   const amount = Math.round(Number(String(capital).replace(/[^\d]/g, '')) || 0);
-  const ok = amount >= 5000;
+  const daysOk = days >= 1 && days <= MAX_DAYS;
+  const perDayOk = perDay >= 1 && perDay <= MAX_TRADES_PER_DAY;
+  const ok = amount >= 5000 && daysOk && perDayOk;
   const today = todayKey();
-  const start = nextTradingDay(today);
-  const end = endDateFor(start, days);
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -62,11 +98,15 @@ export default function TrainingSetupSheet({ visible, onClose, onStart }) {
               until you finish; Signals and the engine keep running.
             </Text>
 
-            <Text style={[styles.label, { color: theme.text }]}>Target days (trading days)</Text>
-            <Choices options={DAY_CHOICES} value={days} onChange={setDays} suffix=" days" theme={theme} />
+            <Text style={[styles.label, { color: theme.text }]}>Target days</Text>
+            <Choices options={DAY_CHOICES} value={days} onChange={setDays} suffix=" days" max={MAX_DAYS} unit="days" theme={theme} />
+            <Text style={[styles.small, { color: daysOk ? theme.textMuted : '#E5383B' }]}>
+              {daysOk ? 'Only days you trade count. Skip a day and it simply doesn’t count.' : `Enter 1 to ${MAX_DAYS} days.`}
+            </Text>
 
             <Text style={[styles.label, { color: theme.text }]}>Trades per day (most)</Text>
-            <Choices options={TRADES_PER_DAY_CHOICES} value={perDay} onChange={setPerDay} suffix="" theme={theme} />
+            <Choices options={TRADES_PER_DAY_CHOICES} value={perDay} onChange={setPerDay} suffix="" max={MAX_TRADES_PER_DAY} unit="trades" theme={theme} />
+            {perDayOk ? null : <Text style={[styles.small, { color: '#E5383B' }]}>Enter 1 to {MAX_TRADES_PER_DAY} trades.</Text>}
 
             <Text style={[styles.label, { color: theme.text }]}>Investing amount (practice capital)</Text>
             <View style={[styles.inputRow, { borderColor: theme.border, backgroundColor: theme.surfaceAlt }]}>
@@ -87,7 +127,7 @@ export default function TrainingSetupSheet({ visible, onClose, onStart }) {
 
             <View style={[styles.summary, { backgroundColor: `${PURPLE}12` }]}>
               <Text style={[styles.summaryText, { color: theme.text }]}>
-                {nice(start)} → {nice(end)} · up to {days * perDay} trades · ₹{amount.toLocaleString('en-IN')}
+                {daysOk ? days : '?'} trading days · up to {daysOk && perDayOk ? days * perDay : '?'} trades · ₹{amount.toLocaleString('en-IN')}
               </Text>
               <Text style={[styles.small, { color: theme.textSecondary }]}>Trades are intraday: open ones are squared off at 3:20 PM.</Text>
             </View>
