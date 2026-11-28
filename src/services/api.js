@@ -270,6 +270,13 @@ export function fetchIpoNews(name) {
   return request(`/api/ipos/news?name=${encodeURIComponent(name)}`);
 }
 
+// ------- Stock screener -------
+
+/** Screener rows for ~100–200 NSE stocks: { rows, universe, fetchedAt, refreshing, fundamentals }. `refresh` starts a new scan. */
+export function fetchScreener(refresh = false) {
+  return request(`/api/screener${refresh ? '?refresh=1' : ''}`);
+}
+
 // ------- Stock Info & News -------
 
 /**

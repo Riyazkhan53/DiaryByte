@@ -271,6 +271,17 @@ function createApp() {
     }
   });
 
+  // GET /api/screener?refresh=1 → { rows, universe, scanned, failed, fundamentals, fetchedAt, refreshing }
+  // Screener figures for ~100–200 NSE stocks; the app runs the screens on them.
+  app.get('/api/screener', async (req, res) => {
+    try {
+      res.json(await require('./screener').screenerData({ refresh: req.query.refresh === '1' }));
+    } catch (error) {
+      console.error('[api] screener failed', error.message);
+      res.status(500).json({ error: "Couldn't load the screener" });
+    }
+  });
+
   // GET /api/ipos/news?name=… → { items: [{ title, url, source, publishedAt }] }
   app.get('/api/ipos/news', async (req, res) => {
     try {
@@ -585,6 +596,8 @@ if (require.main === module) {
       require('./keepAwake').startKeepAwake();
       // Buybacks and corporate actions: re-read every 3 hours, alert on new ones.
       require('./stockInfo').startStockInfoWatch();
+      // Stock screener: hourly in market hours, once after the close.
+      require('./screener').startScreenerWatch();
     })
     .catch((error) => {
       console.error('[api] Failed to start', error);

@@ -125,6 +125,14 @@ const TABS = [
     gradient: ['#34C759', '#0E8A6A'],
   },
   {
+    key: 'screener',
+    label: 'Stock Screener',
+    description: 'Breakouts, volume, technicals & financials',
+    icon: 'funnel-outline',
+    route: '/screener',
+    gradient: ['#36D1DC', '#5B86E5'],
+  },
+  {
     key: 'stockinfo',
     label: 'Stock Info & News',
     description: 'Buybacks, record dates & news for your stocks',
