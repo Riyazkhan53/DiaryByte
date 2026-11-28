@@ -38,11 +38,18 @@ function classify(subject) {
   const ratio = (s.match(/(\d+)\s*:\s*(\d+)/) || [])[0] || null;
   let type = 'other';
   if (/buy\s*-?\s*back/i.test(s)) type = 'buyback';
+  else if (/open offer|takeover/i.test(s)) type = 'openoffer';
+  else if (/delist/i.test(s)) type = 'delisting';
   else if (/dividend/i.test(s)) type = 'dividend';
   else if (/bonus/i.test(s)) type = 'bonus';
+  else if (/consolidat|reverse split/i.test(s)) type = 'consolidation';
   else if (/split|sub-?division/i.test(s)) type = 'split';
   else if (/rights/i.test(s)) type = 'rights';
   else if (/demerger|amalgamation|merger|scheme of arrangement|spin-?off/i.test(s)) type = 'restructure';
+  else if (/reduction of (?:share )?capital|capital reduction/i.test(s)) type = 'reduction';
+  else if (/\b(?:agm|egm)\b|general meeting|postal ballot/i.test(s)) type = 'meeting';
+  else if (/financial results|quarterly results|\bresults\b/i.test(s)) type = 'results';
+  else if (/fund ?rais|qip|preferential|warrants|ncd|debentures/i.test(s)) type = 'fundraise';
   return { type, amount: amount > 0 ? amount : null, ratio };
 }
 
@@ -82,6 +89,27 @@ function fromNseRow(r) {
     exDate: parseDate(pick(r, ['exDate', /ex.?date/i])),
     recordDate: parseDate(pick(r, ['recDate', 'recordDate', /rec.*date|record/i])),
     source: 'NSE',
+  };
+}
+
+/** NSE board meetings: "to consider buyback / bonus / dividend / results" comes days before a record date. */
+function fromNseMeeting(r) {
+  const company = String(pick(r, ['sm_name', 'companyName', 'comp', /name/i]) || '').trim();
+  const purpose = String(pick(r, ['bm_purpose', 'purpose', /purpose/i]) || '').trim();
+  const desc = String(pick(r, ['bm_desc', /desc/i]) || '').trim();
+  if (!company || !purpose) return null;
+  const c = classify(`${purpose} ${desc}`);
+  return {
+    symbol: String(pick(r, ['bm_symbol', 'symbol', /symbol/i]) || '').trim() || null,
+    company,
+    subject: `Board meeting: ${purpose}`,
+    ...c,
+    amount: null,
+    stage: 'board',
+    meetingDate: parseDate(pick(r, ['bm_date', /date/i])),
+    exDate: null,
+    recordDate: null,
+    source: 'NSE meetings',
   };
 }
 
@@ -156,8 +184,10 @@ function mergeActions(rows) {
   rows.forEach((r) => {
     if (!r) return;
     const who = r.symbol ? r.symbol.toUpperCase() : normName(r.company);
-    const key = `${who}|${r.type}|${r.recordDate || r.exDate || ''}`;
-    const old = byKey.get(key) || [...byKey.values()].find((x) => x.type === r.type && normName(x.company) === normName(r.company) && (x.recordDate || '') === (r.recordDate || ''));
+    const key = `${who}|${r.type}|${r.stage || ''}|${r.recordDate || r.exDate || r.meetingDate || ''}`;
+    const old =
+      byKey.get(key) ||
+      [...byKey.values()].find((x) => x.type === r.type && (x.stage || '') === (r.stage || '') && normName(x.company) === normName(r.company) && (x.recordDate || '') === (r.recordDate || ''));
     if (!old) {
       byKey.set(key, { ...r, sources: [r.source] });
       return;
@@ -171,7 +201,7 @@ function mergeActions(rows) {
   });
   return [...byKey.values()].map((a) => ({
     ...a,
-    id: `${a.symbol || normName(a.company).replace(/ /g, '-')}:${a.type}:${a.recordDate || a.exDate || 'tbd'}`,
+    id: `${a.symbol || normName(a.company).replace(/ /g, '-')}:${a.type}${a.stage ? `:${a.stage}` : ''}:${a.recordDate || a.exDate || a.meetingDate || 'tbd'}`,
     lastBuyDay: lastBuyDay(a.recordDate || a.exDate),
   }));
 }
@@ -191,7 +221,7 @@ async function fetchActions({ fetchImpl = globalThis.fetch, today = istDate(), b
     }
   };
   const urls = buybackUrls || (process.env.STOCKINFO_BUYBACK_URLS ? process.env.STOCKINFO_BUYBACK_URLS.split(',').map((u) => u.trim()).filter(Boolean) : DEFAULT_BUYBACK_URLS);
-  const [nse, bse, table] = await Promise.all([
+  const [nse, bse, table, meetings] = await Promise.all([
     tryIt('NSE', async () => rowsOf(await nseJson(`/api/corporates-corporateActions?index=equities&from_date=${ddmmyyyy(today)}&to_date=${ddmmyyyy(until)}`, fetchImpl)).map(fromNseRow).filter(Boolean)),
     tryIt('BSE', async () => {
       const url = `https://api.bseindia.com/BseIndiaAPI/api/DefaultData/w?Fdate=${yyyymmdd(today)}&Purposecode=&TDate=${yyyymmdd(until)}&ddlcategorys=E&ddlindustrys=&scripcode=&segment=0&strSearch=S`;
@@ -205,14 +235,19 @@ async function fetchActions({ fetchImpl = globalThis.fetch, today = istDate(), b
       }
       return [];
     }),
+    tryIt('NSE meetings', async () =>
+      rowsOf(await nseJson(`/api/corporate-board-meetings?index=equities&from_date=${ddmmyyyy(today)}&to_date=${ddmmyyyy(addDays(today, 30))}`, fetchImpl))
+        .map(fromNseMeeting)
+        .filter(Boolean)
+    ),
   ]);
-  const actions = mergeActions([...nse, ...bse, ...table])
+  const actions = mergeActions([...nse, ...bse, ...table, ...meetings])
     // Upcoming only (record / ex date today or later, or not fixed yet for buybacks).
     .filter((a) => {
-      const d = a.recordDate || a.exDate || a.closeDate;
+      const d = a.recordDate || a.exDate || a.closeDate || a.meetingDate;
       return d ? d >= today : a.type === 'buyback';
     })
-    .sort((a, b) => String(a.recordDate || a.exDate || '9').localeCompare(String(b.recordDate || b.exDate || '9')));
+    .sort((a, b) => String(a.recordDate || a.exDate || a.meetingDate || '9').localeCompare(String(b.recordDate || b.exDate || b.meetingDate || '9')));
   return { actions, sources: status };
 }
 
@@ -298,7 +333,8 @@ const short = (k) => (k ? `${Number(k.slice(8))} ${MONTHS[Number(k.slice(5, 7)) 
 /** Phone alerts (ntfy) for buybacks and for actions in your stocks that weren't seen before. */
 async function alertNew(actions, stocks, seenBefore) {
   if (!seenBefore) return; // the first run only records what exists
-  const fresh = actions.filter((a) => !seenBefore.includes(a.id) && (a.type === 'buyback' || a.mine));
+  // Buybacks (proposed or fixed) always; your stocks for anything but routine results / AGMs.
+  const fresh = actions.filter((a) => !seenBefore.includes(a.id) && (a.type === 'buyback' || a.type === 'openoffer' || (a.mine && !['results', 'meeting', 'other'].includes(a.type))));
   if (!fresh.length) return;
   try {
     const { getConfig } = require('./engine/service');
@@ -307,11 +343,13 @@ async function alertNew(actions, stocks, seenBefore) {
     if (!cfg.alertsOn || !cfg.alertCorp) return;
     for (const a of fresh.slice(0, 5)) {
       await sendAlert(cfg.alertTopic, {
-        title: `${a.type === 'buyback' ? '🔁 Buyback' : '📣 Corporate action'}: ${a.company}${a.mine ? ' (yours)' : ''}`,
+        title: `${a.type === 'buyback' ? (a.stage === 'board' ? '🔁 Buyback proposed' : '🔁 Buyback') : '📣 Corporate action'}: ${a.company}${a.mine ? ' (yours)' : ''}`,
         body: [
           a.subject,
           a.amount && a.type === 'buyback' ? `Price ₹${a.amount}` : null,
-          `Record date ${short(a.recordDate)}${a.lastBuyDay ? ` · buy by ${short(a.lastBuyDay)}` : ''}`,
+          a.stage === 'board'
+            ? `Board meets ${short(a.meetingDate)}; record date comes later`
+            : `Record date ${short(a.recordDate)}${a.lastBuyDay ? ` · buy by ${short(a.lastBuyDay)}` : ''}`,
         ]
           .filter(Boolean)
           .join('\n'),
@@ -398,4 +436,4 @@ function startStockInfoWatch(every = 3 * 3600 * 1000) {
   setInterval(tick, every).unref();
 }
 
-module.exports = { stockInfo, startStockInfoWatch, _test: { classify, lastBuyDay, fromNseRow, fromBseRow, parseBuybackTables, mergeActions, mineFor, tagsOf, fetchActions } };
+module.exports = { stockInfo, startStockInfoWatch, _test: { classify, lastBuyDay, fromNseRow, fromNseMeeting, fromBseRow, parseBuybackTables, mergeActions, mineFor, tagsOf, fetchActions } };

@@ -18,8 +18,17 @@ export const TYPE_META = {
   split: { label: 'Split', emoji: '✂️', color: '#5C6BC0' },
   rights: { label: 'Rights issue', emoji: '📝', color: '#0FB9B1' },
   restructure: { label: 'Merger / demerger', emoji: '🧩', color: '#E5383B' },
+  openoffer: { label: 'Open offer', emoji: '🤝', color: '#0A84FF' },
+  delisting: { label: 'Delisting', emoji: '🚪', color: '#C0392B' },
+  consolidation: { label: 'Consolidation', emoji: '🧱', color: '#6D5BD0' },
+  reduction: { label: 'Capital reduction', emoji: '📉', color: '#B7791F' },
+  fundraise: { label: 'Fund raising', emoji: '🏦', color: '#2B6CB0' },
+  results: { label: 'Results', emoji: '📊', color: '#5C6BC0' },
+  meeting: { label: 'AGM / EGM', emoji: '🗳️', color: '#718096' },
   other: { label: 'Other', emoji: '📣', color: '#8E8E93' },
 };
+// Type filter chips on "All actions", in this order (only types present are shown).
+export const TYPE_ORDER = ['buyback', 'dividend', 'bonus', 'split', 'rights', 'openoffer', 'delisting', 'restructure', 'consolidation', 'reduction', 'fundraise', 'results', 'meeting', 'other'];
 export const typeMeta = (t) => TYPE_META[t] || TYPE_META.other;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -46,6 +55,11 @@ export function shortDate(key, today) {
  */
 export function buyWindow(action, today) {
   const last = action?.lastBuyDay;
+  if (action?.stage === 'board') {
+    const d = daysUntil(action.meetingDate, today);
+    const when = d === 0 ? 'today' : d === 1 ? 'tomorrow' : shortDate(action.meetingDate, today);
+    return { days: null, label: `Board meets ${when} · record date comes later`, urgent: false, missed: false, board: true };
+  }
   if (!isKey(last)) return { days: null, label: 'Record date not fixed yet', urgent: false, missed: false };
   const days = daysUntil(last, today);
   if (days < 0) return { days, label: 'Last day to buy has passed', urgent: false, missed: true };
@@ -107,9 +121,19 @@ export function stockInfoReminders(actions, today) {
   return out.filter((r) => r.date >= today);
 }
 
-/** Actions for a tab: 'buybacks' | 'mine' | 'all'. */
-export function actionsFor(actions, tab) {
-  const list = actions || [];
+/** Types present in a list, in TYPE_ORDER: [{ type, count }]. */
+export function typeCounts(actions) {
+  const counts = {};
+  (actions || []).forEach((a) => {
+    const t = TYPE_META[a.type] ? a.type : 'other';
+    counts[t] = (counts[t] || 0) + 1;
+  });
+  return TYPE_ORDER.filter((t) => counts[t]).map((t) => ({ type: t, count: counts[t] }));
+}
+
+/** Actions for a tab: 'buybacks' | 'mine' | 'all', optionally one type. */
+export function actionsFor(actions, tab, type = null) {
+  const list = (actions || []).filter((a) => !type || (TYPE_META[a.type] ? a.type : 'other') === type);
   if (tab === 'buybacks') return list.filter((a) => a.type === 'buyback');
   if (tab === 'mine') return list.filter((a) => a.mine);
   return list;

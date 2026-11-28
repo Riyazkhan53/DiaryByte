@@ -5,7 +5,7 @@ import Header from '../../components/Header';
 import HScroll from '../../components/HScroll';
 import { useTheme } from '../../hooks/useTheme';
 import { todayKey } from '../../utils/autopay';
-import { actionHeadline, actionsFor, buyWindow, shortDate, typeMeta } from '../../utils/stockInfo';
+import { actionHeadline, actionsFor, buyWindow, shortDate, typeCounts, typeMeta } from '../../utils/stockInfo';
 import { loadStockInfo, readSavedStockInfo } from '../../services/stockInfo';
 
 const GREEN = '#2DA44E';
@@ -54,7 +54,7 @@ function ActionCard({ a, today, theme }) {
   const meta = typeMeta(a.type);
   const win = buyWindow(a, today);
   const head = actionHeadline(a);
-  const winColor = win.missed ? theme.textMuted : win.urgent ? RED : GREEN;
+  const winColor = win.missed ? theme.textMuted : win.urgent ? RED : win.board ? '#5C6BC0' : GREEN;
   const tender = a.openDate || a.closeDate ? `${shortDate(a.openDate, today)} – ${shortDate(a.closeDate, today)}` : null;
   return (
     <View style={[styles.card, { backgroundColor: theme.surface, borderColor: a.mine ? meta.color : theme.border, shadowColor: theme.shadow }]}>
@@ -80,7 +80,7 @@ function ActionCard({ a, today, theme }) {
         </View>
       </View>
       <View style={[styles.window, { backgroundColor: `${winColor}14` }]}>
-        <Ionicons name={win.missed ? 'time-outline' : 'alarm-outline'} size={16} color={winColor} />
+        <Ionicons name={win.missed ? 'time-outline' : win.board ? 'people-outline' : 'alarm-outline'} size={16} color={winColor} />
         <Text style={[styles.windowText, { color: winColor }]}>{win.label}</Text>
       </View>
       {head ? <Row label={a.type === 'buyback' ? 'Buyback price' : a.type === 'dividend' ? 'Dividend' : 'Ratio'} value={head} theme={theme} strong /> : null}
@@ -90,7 +90,8 @@ function ActionCard({ a, today, theme }) {
       ) : null}
       {a.sizeCr ? <Row label="Issue size" value={`₹${Number(a.sizeCr).toLocaleString('en-IN')} Cr`} theme={theme} /> : null}
       {a.method ? <Row label="Route" value={a.method} theme={theme} /> : null}
-      <Row label="Record date" value={shortDate(a.recordDate, today)} theme={theme} strong />
+      {a.meetingDate ? <Row label="Board meeting" value={shortDate(a.meetingDate, today)} theme={theme} strong /> : null}
+      {a.stage === 'board' ? null : <Row label="Record date" value={shortDate(a.recordDate, today)} theme={theme} strong />}
       {a.exDate && a.exDate !== a.recordDate ? <Row label="Ex-date" value={shortDate(a.exDate, today)} theme={theme} /> : null}
       {tender ? <Row label="Tender window" value={tender} theme={theme} /> : null}
       <Text style={[styles.tiny, { color: theme.textMuted, marginTop: 4 }]}>From {(a.sources || [a.source]).filter(Boolean).join(', ')}</Text>
@@ -124,6 +125,7 @@ export default function StockInfoScreen() {
   const [state, setState] = useState({ loading: true, error: null });
   const [tab, setTab] = useState('buybacks');
   const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState(null);
   const [now, setNow] = useState(0);
   const today = todayKey();
 
@@ -159,7 +161,8 @@ export default function StockInfoScreen() {
   );
   const q = query.trim().toLowerCase();
   const match = (s) => !q || String(s || '').toLowerCase().includes(q);
-  const shown = actionsFor(actions, tab).filter((a) => match(a.company) || match(a.symbol) || match(a.subject));
+  const types = tab === 'all' || tab === 'mine' ? typeCounts(actionsFor(actions, tab)) : [];
+  const shown = actionsFor(actions, tab, types.some((t) => t.type === typeFilter) ? typeFilter : null).filter((a) => match(a.company) || match(a.symbol) || match(a.subject));
   const news = (data?.news || []).filter((n) => match(n.title) || match(n.topic));
   const newsGroups = news.reduce((acc, n) => {
     const g = acc.find((x) => x.topic === n.topic);
@@ -204,6 +207,28 @@ export default function StockInfoScreen() {
             );
           })}
         </HScroll>
+
+        {types.length > 1 ? (
+          <HScroll contentContainerStyle={styles.chips}>
+            {[{ type: null, count: actionsFor(actions, tab).length }, ...types].map((t) => {
+              const on = (typeFilter || null) === t.type || (!types.some((x) => x.type === typeFilter) && t.type === null);
+              const meta = t.type ? typeMeta(t.type) : null;
+              return (
+                <TouchableOpacity
+                  key={t.type || 'all'}
+                  onPress={() => setTypeFilter(t.type)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  style={[styles.typeChip, { backgroundColor: on ? theme.text : theme.surface, borderColor: on ? theme.text : theme.border }]}
+                >
+                  <Text style={[styles.typeChipText, { color: on ? theme.background || '#FFF' : theme.text }]}>
+                    {meta ? `${meta.emoji} ${meta.label}` : 'Every type'} · {t.count}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </HScroll>
+        ) : null}
 
         <View style={styles.statusRow}>
           {state.loading ? <ActivityIndicator size="small" color={GREEN} /> : null}
@@ -288,6 +313,8 @@ const styles = StyleSheet.create({
   chips: { gap: 8, paddingBottom: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
   chipText: { fontSize: 13, fontWeight: '700' },
+  typeChip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
+  typeChipText: { fontSize: 12, fontWeight: '700' },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
   refresh: { fontSize: 13, fontWeight: '800' },
   card: { borderRadius: 18, borderWidth: 1, padding: 14, marginBottom: 12, gap: 4, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 4, elevation: 2 },
