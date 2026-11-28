@@ -351,6 +351,8 @@ const COLLECTIONS = {
       'alertEntries',
       'alertExits',
       'alertSummary',
+      // alerts for new buybacks and corporate actions in your stocks (on unless false)
+      'alertCorp',
       // watchlist packages: your own saved sets, and the one in use
       'packages',
       'activePackage',

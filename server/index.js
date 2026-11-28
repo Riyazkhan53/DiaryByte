@@ -260,6 +260,17 @@ function createApp() {
       aiError(res, error, 'ipo review');
     }
   });
+  // GET /api/stockinfo?refresh=1 → { actions, news, stocks, sources, fetchedAt, newsAt, refreshing }
+  // Upcoming buybacks / corporate actions and news for your stocks (free sources).
+  app.get('/api/stockinfo', async (req, res) => {
+    try {
+      res.json(await require('./stockInfo').stockInfo({ refresh: req.query.refresh === '1' }));
+    } catch (error) {
+      console.error('[api] stockinfo failed', error.message);
+      res.status(500).json({ error: "Couldn't load stock info" });
+    }
+  });
+
   // GET /api/ipos/news?name=… → { items: [{ title, url, source, publishedAt }] }
   app.get('/api/ipos/news', async (req, res) => {
     try {
@@ -572,6 +583,8 @@ if (require.main === module) {
       setTimeout(() => engineService.startScanner(), SCANNER_START_DELAY_MS).unref();
       // Free Render instances sleep after 15 idle minutes, and the scanner with them.
       require('./keepAwake').startKeepAwake();
+      // Buybacks and corporate actions: re-read every 3 hours, alert on new ones.
+      require('./stockInfo').startStockInfoWatch();
     })
     .catch((error) => {
       console.error('[api] Failed to start', error);

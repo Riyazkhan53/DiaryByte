@@ -58,6 +58,8 @@ import {
   upcomingSipMonths,
 } from '../../utils/sip';
 import HScroll from '../../components/HScroll';
+import PortfolioPie from '../../components/PortfolioPie';
+import { mixSlices } from '../../utils/portfolioMix';
 
 const EXPENSES_KEY = '@diarybyte_expenditure';
 
@@ -137,7 +139,7 @@ const isLinkedFund = (item) => item.category === 'Mutual Funds' && !!item.scheme
 const isWeighedMetal = (item) => isMetal(item.category) && item.grams > 0 && item.rate > 0;
 
 export default function InvestmentsScreen() {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const { items, loaded, synced, persist, pulling, pullInfo, pullNow } = useSyncedCollection(
     'investments',
     STORAGE_KEY
@@ -150,6 +152,7 @@ export default function InvestmentsScreen() {
   const [payFrom, setPayFrom] = useState('none'); // 'none' | 'expense' | 'card'
   const [payCardId, setPayCardId] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const [showMix, setShowMix] = useState(true);
   const [editingId, setEditingId] = useState(null);
   const [category, setCategory] = useState('Mutual Funds');
   const [name, setName] = useState('');
@@ -865,6 +868,12 @@ export default function InvestmentsScreen() {
   const stocks = items.filter((i) => i.category === 'Stocks');
   const marketTotal = (key) =>
     stocks.filter((i) => marketOf(i) === key).reduce((s, i) => s + (i.current || 0), 0);
+  // Pie: all holdings by category, or one category's holdings (the gain filter doesn't change it).
+  const mix = mixSlices(byCategory, filter === 'all' ? 'category' : 'holding', { categoryOrder: CATEGORIES.map((c) => c.key), dark: isDark });
+  const mixTitle =
+    filter === 'all'
+      ? 'Portfolio mix · by category'
+      : `${filter === 'Stocks' && stockMarket !== 'all' ? `${MARKETS.find((m) => m.key === stockMarket).label} stocks` : filter} · by holding`;
   const visibleInvested = visible.reduce((s, i) => s + (i.invested || 0), 0);
   const visibleCurrent = visible.reduce((s, i) => s + (i.current || 0), 0);
 
@@ -1099,7 +1108,8 @@ export default function InvestmentsScreen() {
         ) : null}
 
         {visible.length > 0 ? (
-          <Text style={[styles.visibleTotal, { color: theme.textMuted }]}>
+          <View style={styles.visibleRow}>
+          <Text style={[styles.visibleTotal, styles.flex, { color: theme.textMuted }]}>
             {filter === 'all'
               ? 'All holdings'
               : filter === 'Stocks' && stockMarket !== 'all'
@@ -1109,6 +1119,17 @@ export default function InvestmentsScreen() {
             · invested {money(visibleInvested)} → now{' '}
             {money(visibleCurrent)}
           </Text>
+          {mix.length ? (
+            <TouchableOpacity
+              onPress={() => setShowMix((v) => !v)}
+              style={[styles.mixBtn, { borderColor: showMix ? theme.primary : theme.borderNeutral }]}
+              accessibilityLabel={showMix ? 'Hide pie chart' : 'Show pie chart'}
+            >
+              <Ionicons name="pie-chart" size={14} color={showMix ? theme.primary : theme.textMuted} />
+              <Text style={[styles.mixBtnText, { color: showMix ? theme.primary : theme.textMuted }]}>Chart</Text>
+            </TouchableOpacity>
+          ) : null}
+          </View>
         ) : null}
 
         <FlatList
@@ -1116,6 +1137,16 @@ export default function InvestmentsScreen() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
+          ListHeaderComponent={
+            showMix && mix.length ? (
+              <PortfolioPie
+                key={filter}
+                slices={mix}
+                title={mixTitle}
+                onPickSlice={filter === 'all' ? (slice) => CATEGORIES.some((c) => c.key === slice.key) && setFilter(slice.key) : undefined}
+              />
+            ) : null
+          }
           ListEmptyComponent={
             <View style={styles.empty}>
               <Ionicons name="trending-up-outline" size={56} color={theme.textMuted} />
@@ -2046,6 +2077,9 @@ export default function InvestmentsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { flex: 1, paddingHorizontal: 16, paddingTop: 16 },
+  visibleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  mixBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4, marginBottom: 6 },
+  mixBtnText: { fontSize: 12, fontWeight: '700' },
   list: { paddingBottom: 90 },
   summaryCard: {
     borderRadius: 18,
@@ -2097,7 +2131,7 @@ const styles = StyleSheet.create({
   filterChips: { flexDirection: 'row', gap: 8, paddingRight: 8 },
   chip: { paddingVertical: 7, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1 },
   chipText: { fontSize: 13, fontWeight: '600' },
-  visibleTotal: { fontSize: 11, fontWeight: '600', marginBottom: 10 },
+  visibleTotal: { fontSize: 11, fontWeight: '600', marginBottom: 6 },
   empty: { alignItems: 'center', marginTop: 80 },
   emptyText: { marginTop: 12, fontSize: 14, textAlign: 'center', paddingHorizontal: 40 },
   card: {
