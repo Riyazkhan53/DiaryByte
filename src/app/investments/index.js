@@ -59,6 +59,7 @@ import {
 } from '../../utils/sip';
 import HScroll from '../../components/HScroll';
 import PortfolioPie from '../../components/PortfolioPie';
+import { DEMAT_STORAGE_KEY, accountBalance, accountsOf } from '../../utils/demat';
 import { mixSlices } from '../../utils/portfolioMix';
 
 const EXPENSES_KEY = '@diarybyte_expenditure';
@@ -149,8 +150,14 @@ export default function InvestmentsScreen() {
   const { items: savedCards } = useSyncedCollection('cards', '@diarybyte_cards');
   const creditCards = savedCards.filter(isCreditCard);
   // New purchase: also record it in this month's expenses or on a credit card bill.
-  const [payFrom, setPayFrom] = useState('none'); // 'none' | 'expense' | 'card'
+  const [payFrom, setPayFrom] = useState('none'); // 'none' | 'expense' | 'card' | 'demat'
   const [payCardId, setPayCardId] = useState(null);
+  const [payDematId, setPayDematId] = useState(null);
+  // Demat accounts (My Trading → Demat): a purchase can be paid from one's balance.
+  const { items: dematDocs, persist: persistDemat } = useSyncedCollection('demat', DEMAT_STORAGE_KEY);
+  const dematAccounts = accountsOf(dematDocs);
+  const payDemat = dematAccounts.find((a) => a.id === payDematId) || dematAccounts[0] || null;
+  const payDematBalance = payDemat ? accountBalance(payDemat, dematDocs) : 0;
   const [modalVisible, setModalVisible] = useState(false);
   const [showMix, setShowMix] = useState(true);
   const [editingId, setEditingId] = useState(null);
@@ -557,6 +564,7 @@ export default function InvestmentsScreen() {
     boughtRef.current = null;
     setPayFrom('none');
     setPayCardId(null);
+    setPayDematId(null);
     setModalVisible(true);
   };
 
@@ -757,6 +765,15 @@ export default function InvestmentsScreen() {
       ]);
       return { id, via: 'expense', amount, month };
     }
+    if (payFrom === 'demat') {
+      if (!payDemat) return null;
+      const now = new Date().toISOString();
+      persistDemat([
+        { id: makeId(), type: 'entry', accountId: payDemat.id, kind: 'invest', date: todayKey(), amount, note: `Bought ${title}`, sourceId: id, createdAt: now, updatedAt: now },
+        ...dematDocs,
+      ]);
+      return { id, via: 'demat', amount, month, accountId: payDemat.id, accountName: payDemat.name };
+    }
     const card = creditCards.find((c) => c.id === payCardId);
     if (!card) return null;
     const cardLabel = savedCardLabel(card);
@@ -886,7 +903,8 @@ export default function InvestmentsScreen() {
     (!coinLinked || quantityNum > 0) &&
     (!isMetal(category) || !(gramsNum > 0) || rateNum > 0) &&
     (!sipAllowed || !sipOn || toNum(sipAmount) > 0) &&
-    (editingId || payFrom !== 'card' || !!payCardId);
+    (editingId || payFrom !== 'card' || !!payCardId) &&
+    (editingId || payFrom !== 'demat' || !!payDemat);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: 'transparent' }]}>
@@ -1824,6 +1842,7 @@ export default function InvestmentsScreen() {
                       { key: 'none', label: 'Don’t record' },
                       { key: 'expense', label: 'Expenses' },
                       { key: 'card', label: 'Credit card' },
+                      { key: 'demat', label: 'Demat' },
                     ].map((opt) => (
                       <TouchableOpacity
                         key={opt.key}
@@ -1865,9 +1884,47 @@ export default function InvestmentsScreen() {
                       </Text>
                     )
                   ) : null}
-                  {payFrom !== 'none' ? (
+                  {payFrom === 'demat' ? (
+                    dematAccounts.length ? (
+                      <View style={styles.catRow}>
+                        {dematAccounts.map((acc) => {
+                          const selected = payDemat?.id === acc.id;
+                          return (
+                            <TouchableOpacity
+                              key={acc.id}
+                              style={[
+                                styles.chip,
+                                {
+                                  backgroundColor: selected ? theme.primary : theme.surfaceAlt,
+                                  borderColor: selected ? theme.primary : theme.borderNeutral,
+                                },
+                              ]}
+                              onPress={() => setPayDematId(acc.id)}
+                              accessibilityLabel={`Pay from ${acc.name}`}
+                            >
+                              <Text style={[styles.chipText, { color: selected ? theme.onPrimary : theme.text }]}>
+                                {acc.name} · {money(accountBalance(acc, dematDocs))}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    ) : (
+                      <Text style={[styles.formHint, { color: theme.danger }]}>
+                        No demat account yet. Add yours in My Trading → Demat first.
+                      </Text>
+                    )
+                  ) : null}
+                  {payFrom === 'demat' && payDemat && investedInr > payDematBalance ? (
+                    <Text style={[styles.formHint, { color: theme.danger }]}>
+                      That’s more than the {money(payDematBalance)} in {payDemat.name}. Add the funds in My Trading → Demat, or check the amount.
+                    </Text>
+                  ) : null}
+                  {payFrom !== 'none' && (payFrom !== 'demat' || payDemat) ? (
                     <Text style={[styles.formHint, { color: theme.textMuted }]}>
-                      {payFrom === 'expense'
+                      {payFrom === 'demat'
+                        ? `${investedInr > 0 ? money(investedInr) : 'The amount invested'} is taken from ${payDemat.name}${investedInr > 0 ? ` (${money(payDematBalance)} → ${money(payDematBalance - investedInr)})` : ''} as "Bought shares" in My Trading → Demat.`
+                        : payFrom === 'expense'
                         ? `${investedInr > 0 ? money(investedInr) : 'The amount invested'} is added to My Expenditure for ${monthLabel(currentMonthKey(), true)} as an Investment.`
                         : `${investedInr > 0 ? money(investedInr) : 'The amount invested'} is added to this card’s ${monthLabel(addMonths(currentMonthKey(), 1), true)} bill in My Debts.`}
                     </Text>

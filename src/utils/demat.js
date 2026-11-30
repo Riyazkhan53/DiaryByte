@@ -5,8 +5,10 @@
 // - accounts: { id, type: 'account', name, balance, balanceDate,
 //               balanceSetAt (ISO time it was set), note }
 // - entries:  { id, type: 'entry', accountId, kind: 'pnl' | 'deposit' |
-//               'withdraw', date: 'YYYY-MM-DD', amount, charges?,
-//               executions?, note }
+//               'withdraw' | 'invest', date: 'YYYY-MM-DD', amount, charges?,
+//               executions?, note, sourceId? }
+//   invest: shares bought with the account's money from My Investments
+//   ("Paid for it from: Demat"); sourceId links it to that purchase.
 //   pnl: `amount` is the day's gross P/L, signed (+ gain, − loss), before
 //   `charges` (brokerage + taxes, positive); net = amount − charges.
 //   `executions` is how many orders were executed. deposit/withdraw
@@ -22,6 +24,7 @@ export const ENTRY_KINDS = [
   { key: 'pnl', label: 'Day P/L', icon: 'trending-up' },
   { key: 'deposit', label: 'Added funds', icon: 'arrow-down-circle-outline' },
   { key: 'withdraw', label: 'Withdrew', icon: 'arrow-up-circle-outline' },
+  { key: 'invest', label: 'Bought shares', icon: 'cart-outline' },
 ];
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -37,7 +40,7 @@ export const netOf = (e) => round2((Number(e.amount) || 0) - (Number(e.charges) 
 export function entryEffect(e) {
   const a = Math.abs(Number(e.amount) || 0);
   if (e.kind === 'deposit') return a;
-  if (e.kind === 'withdraw') return -a;
+  if (e.kind === 'withdraw' || e.kind === 'invest') return -a;
   return netOf(e); // pnl: gross − charges
 }
 

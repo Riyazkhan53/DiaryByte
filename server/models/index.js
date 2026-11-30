@@ -43,6 +43,8 @@ const COLLECTIONS = {
       'charges',
       'executions',
       'note',
+      // invest entries: the My Investments purchase they paid for
+      'sourceId',
       'createdAt',
       'updatedAt',
     ],
