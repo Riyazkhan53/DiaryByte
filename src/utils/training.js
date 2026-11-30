@@ -214,3 +214,45 @@ export function trainingResult(run, trades) {
 }
 
 export const RESULT_COLOR = { ready: '#2DA44E', almost: '#F59E0B', not_ready: '#E5383B', too_few: '#8E8E93' };
+
+const r2 = (n) => Math.round(n * 100) / 100;
+
+/**
+ * A prefilled trade for the "Take a trade" form, on the side you pick:
+ * entry at the engine's price, stop and target at the engine plan's
+ * distances (mirrored for the other side; 1% / 2% when it has no plan),
+ * quantity from the engine's sizing. Every field stays editable.
+ * { side, entry, stop, target, quantity }
+ */
+export function draftTrade(evaluation, side, run, engineConfig, entryOverride) {
+  const plan = evaluation?.plan;
+  const entry = r2(entryOverride > 0 ? entryOverride : plan?.entry || evaluation?.price || evaluation?.candle?.close || 0);
+  if (!(entry > 0)) return { side, entry: 0, stop: 0, target: 0, quantity: 0 };
+  const stopDist = plan?.entry && plan?.stop ? Math.abs(plan.entry - plan.stop) : entry * 0.01;
+  const targetDist = plan?.entry && plan?.target ? Math.abs(plan.target - plan.entry) : stopDist * 2;
+  const d = side === 'short' ? -1 : 1;
+  const stop = r2(entry - d * stopDist);
+  const target = r2(entry + d * targetDist);
+  const size = trainingSize(run, engineConfig, { side, entry, stop });
+  return { side, entry, stop, target, quantity: size.ok ? size.quantity : 0 };
+}
+
+/**
+ * Is a trade you filled in valid for the training? { ok, reason, amount,
+ * riskAmount, riskPct, rewardRisk }. The stop must be below the entry for a
+ * buy (above for a sell), the target the other way, and it must fit the capital.
+ */
+export function checkTrade(run, { side, entry, stop, target, quantity }) {
+  const d = side === 'short' ? -1 : 1;
+  const amount = r2((entry || 0) * (quantity || 0));
+  const riskAmount = r2(Math.abs((entry || 0) - (stop || 0)) * (quantity || 0));
+  const out = { amount, riskAmount, riskPct: run.capital ? r2((riskAmount / run.capital) * 100) : 0, rewardRisk: entry && stop && target ? r2(Math.abs(target - entry) / Math.abs(entry - stop)) : null };
+  const buySell = side === 'short' ? 'sell' : 'buy';
+  if (!(entry > 0)) return { ...out, ok: false, reason: 'Enter the entry price' };
+  if (!(stop > 0)) return { ...out, ok: false, reason: 'A stop-loss is needed: it’s part of the training' };
+  if ((entry - stop) * d <= 0) return { ...out, ok: false, reason: `For a ${buySell}, the stop-loss goes ${d > 0 ? 'below' : 'above'} the entry` };
+  if (!(target > 0) || (target - entry) * d <= 0) return { ...out, ok: false, reason: `For a ${buySell}, the target goes ${d > 0 ? 'above' : 'below'} the entry` };
+  if (!(quantity >= 1) || !Number.isInteger(quantity)) return { ...out, ok: false, reason: 'Quantity must be a whole number of shares' };
+  if (amount > run.capital) return { ...out, ok: false, reason: `That’s ₹${amount.toLocaleString('en-IN')}, more than your ₹${run.capital.toLocaleString('en-IN')} training capital` };
+  return { ...out, ok: true, reason: null };
+}
