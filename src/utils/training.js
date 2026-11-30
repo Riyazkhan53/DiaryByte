@@ -21,6 +21,12 @@ export const TRADES_PER_DAY_CHOICES = [1, 2, 3, 5];
 export const MAX_DAYS = 250;
 export const MAX_TRADES_PER_DAY = 20;
 export const DEFAULT_RISK_PCT = 1;
+// Intraday (MIS) margin, as broker apps give it: 5× means ₹20,000 can buy ₹1,00,000 of shares.
+export const DEFAULT_LEVERAGE = 5;
+export const LEVERAGE_CHOICES = [1, 2, 3, 4, 5];
+export const leverageOf = (run) => (run?.leverage > 0 ? run.leverage : DEFAULT_LEVERAGE);
+/** How much stock the capital can buy with the margin. */
+export const buyingPower = (run) => Math.round((run?.capital || 0) * leverageOf(run));
 export const BLOCKED_MESSAGE = 'Please complete the training and come. Your training is running: take practice trades in Trading Training. Signals and the engine keep running and learning.';
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -59,7 +65,7 @@ export function tradingDaysBetween(a, b) {
 }
 
 /** A new training run. */
-export function newTraining({ targetDays, tradesPerDay, capital, riskPct = DEFAULT_RISK_PCT }, today, now = new Date().toISOString()) {
+export function newTraining({ targetDays, tradesPerDay, capital, riskPct = DEFAULT_RISK_PCT, leverage = DEFAULT_LEVERAGE }, today, now = new Date().toISOString()) {
   return {
     id: `training-${Date.now().toString(36)}`,
     status: 'active',
@@ -69,6 +75,7 @@ export function newTraining({ targetDays, tradesPerDay, capital, riskPct = DEFAU
     tradesPerDay,
     capital,
     riskPct,
+    leverage,
     createdAt: now,
     updatedAt: now,
   };
@@ -114,7 +121,8 @@ export function trainingProgress(run, trades, today, minutesNow = 0) {
  * training capital, charges and slippage counted, never more than the cash).
  */
 export function trainingSize(run, engineConfig, { side, entry, stop }) {
-  return sizeForStop({ side, entry, stop, cash: run.capital, config: { ...engineConfig, capital: run.capital, riskPct: run.riskPct || DEFAULT_RISK_PCT, maxQuantity: 0 } });
+  // Risk is 1% of the capital; the margin lets the position be up to capital × leverage.
+  return sizeForStop({ side, entry, stop, cash: buyingPower(run), config: { ...engineConfig, capital: run.capital, riskPct: run.riskPct || DEFAULT_RISK_PCT, maxQuantity: 0 } });
 }
 
 /** Did the trade follow the engine (an entry signal on the same side)? */
@@ -132,13 +140,14 @@ export function engineAgrees(evaluation, side) {
  *   stats: { trades, planned, wins, losses, winRate, net, returnPct,
  *   profitFactor, avgR, avgLossR, maxDrawdownPct, activeDays, agreedPct } }
  */
-export function trainingResult(run, trades) {
+export function trainingResult(run, trades, charges) {
   const closed = trainingTrades(trades, run)
     .filter((t) => t.status === 'closed' && t.exitPrice > 0)
     .sort((a, b) => String(a.updatedAt || a.exitDate).localeCompare(String(b.updatedAt || b.exitDate)));
   const rows = closed.map((t) => {
     const gross = tradePnl(t, t.exitPrice) || 0;
-    return { t, net: round2(gross - (tradeCosts(t, t.exitPrice) || 0)), r: rMultiple(t, t.exitPrice) };
+    const costs = tradeCosts(t, t.exitPrice, charges) || 0;
+    return { t, net: round2(gross - costs), costs, r: rMultiple(t, t.exitPrice) };
   });
   const planned = run.targetDays * run.tradesPerDay;
   const n = rows.length;
@@ -173,7 +182,7 @@ export function trainingResult(run, trades) {
   const winRate = n ? Math.round((wins.length / n) * 100) : 0;
   const returnPct = round2((net / run.capital) * 100);
   const cutEarly = wins.filter((x) => x.t.exitReason === 'manual' && x.r != null && x.r < 1).length;
-  const stats = { trades: n, planned, wins: wins.length, losses: losses.length, winRate, net, returnPct, profitFactor, avgR, avgLossR, maxDrawdownPct, activeDays, agreedPct, cutEarly, worstDayPct };
+  const stats = { trades: n, planned, wins: wins.length, losses: losses.length, winRate, net, returnPct, profitFactor, avgR, avgLossR, maxDrawdownPct, activeDays, agreedPct, cutEarly, worstDayPct, charges: round2(rows.reduce((s, x) => s + x.costs, 0)) };
 
   const minTrades = Math.max(5, Math.ceil(planned * 0.5));
   const pct = (x) => `${x}%`;
@@ -242,17 +251,39 @@ export function draftTrade(evaluation, side, run, engineConfig, entryOverride) {
  * riskAmount, riskPct, rewardRisk }. The stop must be below the entry for a
  * buy (above for a sell), the target the other way, and it must fit the capital.
  */
-export function checkTrade(run, { side, entry, stop, target, quantity }) {
+export function checkTrade(run, { side, entry, stop, target, quantity }, { openAmount = 0, charges } = {}) {
   const d = side === 'short' ? -1 : 1;
+  const lev = leverageOf(run);
   const amount = r2((entry || 0) * (quantity || 0));
   const riskAmount = r2(Math.abs((entry || 0) - (stop || 0)) * (quantity || 0));
-  const out = { amount, riskAmount, riskPct: run.capital ? r2((riskAmount / run.capital) * 100) : 0, rewardRisk: entry && stop && target ? r2(Math.abs(target - entry) / Math.abs(entry - stop)) : null };
+  // Margin this trade blocks, and what's free after the open trades' margin.
+  const margin = r2(amount / lev);
+  const freeMargin = r2(Math.max(0, run.capital - openAmount / lev));
+  const t = { side, entryPrice: entry, quantity, market: 'IN' };
+  const out = {
+    amount,
+    margin,
+    freeMargin,
+    leverage: lev,
+    riskAmount,
+    riskPct: run.capital ? r2((riskAmount / run.capital) * 100) : 0,
+    rewardRisk: entry && stop && target ? r2(Math.abs(target - entry) / Math.abs(entry - stop)) : null,
+    // Estimated brokerage + taxes for the round trip, at the target and at the stop.
+    chargesAtTarget: entry > 0 && quantity > 0 && target > 0 ? tradeCosts(t, target, charges) : 0,
+    chargesAtStop: entry > 0 && quantity > 0 && stop > 0 ? tradeCosts(t, stop, charges) : 0,
+  };
   const buySell = side === 'short' ? 'sell' : 'buy';
   if (!(entry > 0)) return { ...out, ok: false, reason: 'Enter the entry price' };
   if (!(stop > 0)) return { ...out, ok: false, reason: 'A stop-loss is needed: it’s part of the training' };
   if ((entry - stop) * d <= 0) return { ...out, ok: false, reason: `For a ${buySell}, the stop-loss goes ${d > 0 ? 'below' : 'above'} the entry` };
   if (!(target > 0) || (target - entry) * d <= 0) return { ...out, ok: false, reason: `For a ${buySell}, the target goes ${d > 0 ? 'above' : 'below'} the entry` };
   if (!(quantity >= 1) || !Number.isInteger(quantity)) return { ...out, ok: false, reason: 'Quantity must be a whole number of shares' };
-  if (amount > run.capital) return { ...out, ok: false, reason: `That’s ₹${amount.toLocaleString('en-IN')}, more than your ₹${run.capital.toLocaleString('en-IN')} training capital` };
+  if (margin > freeMargin + 0.005) {
+    return {
+      ...out,
+      ok: false,
+      reason: `Needs ₹${margin.toLocaleString('en-IN')} margin (₹${amount.toLocaleString('en-IN')} at ${lev}×), only ₹${freeMargin.toLocaleString('en-IN')} free${openAmount ? ' with your open trades' : ''}`,
+    };
+  }
   return { ...out, ok: true, reason: null };
 }

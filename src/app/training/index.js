@@ -15,7 +15,9 @@ import {
   RESULT_COLOR,
   TRAINING_KEY,
   activeTraining,
+  buyingPower,
   checkTrade,
+  leverageOf,
   draftTrade,
   engineAgrees,
   trainingProgress,
@@ -38,9 +40,10 @@ const inr = (n) => `${n < 0 ? '−' : ''}₹${Math.abs(Math.round(n * 100) / 100
 const signed = (n) => `${n > 0 ? '+' : ''}${inr(n)}`;
 // Whole rupees for the summary tiles, so they fit a phone's width.
 const whole = (n) => `${n < 0 ? '−' : n > 0 ? '+' : ''}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
-const netOf = (t, price) => {
+// P/L after brokerage + taxes (your broker's charges from My Trading, or a discount broker's).
+const netOf = (t, price, charges) => {
   const g = tradePnl(t, price);
-  return g == null ? null : g - (tradeCosts(t, price) || 0);
+  return g == null ? null : g - (tradeCosts(t, price, charges) || 0);
 };
 const istMinutes = (ms) => {
   const d = new Date(ms + 330 * 60000);
@@ -126,10 +129,11 @@ function ResultCard({ run, theme }) {
   );
 }
 
-function TradeRow({ t, price, onExit, theme }) {
+function TradeRow({ t, price, onExit, charges, theme }) {
   const open = t.status !== 'closed';
   const at = open ? price : t.exitPrice;
-  const net = at ? netOf(t, at) : null;
+  const net = at ? netOf(t, at, charges) : null;
+  const cost = at ? tradeCosts(t, at, charges) : null;
   return (
     <View style={[styles.tradeRow, { borderColor: theme.border }]}>
       <View style={styles.flex}>
@@ -140,6 +144,7 @@ function TradeRow({ t, price, onExit, theme }) {
         <Text style={[styles.tiny, { color: theme.textMuted }]}>
           {t.entryDate} · in {t.entryPrice} · stop {t.stopLoss} · target {t.target}
           {open ? (price ? ` · now ${price}` : '') : ` · out ${t.exitPrice} (${exitReasonLabel(t.exitReason)})`}
+          {cost ? ` · charges ${inr(cost)}` : ''}
         </Text>
       </View>
       {net != null ? <Text style={[styles.tradePnl, { color: net >= 0 ? GREEN : RED }]}>{signed(net)}</Text> : null}
@@ -202,8 +207,10 @@ export default function TrainingScreen() {
     };
   }, [openSymbols]);
 
-  const closedNet = list.filter((t) => t.status === 'closed' && t.exitPrice > 0).reduce((s, t) => s + (netOf(t, t.exitPrice) || 0), 0);
-  const openNet = list.filter((t) => t.status !== 'closed').reduce((s, t) => s + (netOf(t, prices[t.symbol]) || 0), 0);
+  const closedNet = list.filter((t) => t.status === 'closed' && t.exitPrice > 0).reduce((s, t) => s + (netOf(t, t.exitPrice, engineConfig.charges) || 0), 0);
+  const openNet = list.filter((t) => t.status !== 'closed').reduce((s, t) => s + (netOf(t, prices[t.symbol], engineConfig.charges) || 0), 0);
+  // Margin the open trades block (their value ÷ leverage).
+  const openAmount = list.filter((t) => t.status !== 'closed').reduce((s, t) => s + (t.entryPrice || 0) * (t.quantity || 0), 0);
   const past = runs.filter((r) => r.status === 'completed' && r.result).sort((a, b) => String(b.completedAt).localeCompare(String(a.completedAt)));
 
   const ask = (raw) => {
@@ -224,7 +231,7 @@ export default function TrainingScreen() {
   const side = form?.side || 'long';
   const num = (t) => Number(t) || 0;
   const draft = form ? { side, entry: num(form.entry), stop: num(form.stop), target: num(form.target), quantity: num(form.qty) } : null;
-  const valid = run && draft ? checkTrade(run, draft) : null;
+  const valid = run && draft ? checkTrade(run, draft, { openAmount, charges: engineConfig.charges }) : null;
   const agrees = engineAgrees(ev, side);
   const marketOpen = !!ev?.data?.marketOpen;
   // Switch buy / sell: stop and target flip around the entry; quantity re-sized unless you typed one.
@@ -287,7 +294,7 @@ export default function TrainingScreen() {
     });
 
   const finish = () => {
-    const result = trainingResult(run, trades);
+    const result = trainingResult(run, trades, engineConfig.charges);
     const now = new Date().toISOString();
     persistRuns(runs.map((r) => (r.id === run.id ? { ...r, status: 'completed', result, completedAt: now, updatedAt: now } : r)));
   };
@@ -324,6 +331,11 @@ export default function TrainingScreen() {
                   {progress.day} of {progress.of} days traded
                 </Text>
                 <Text style={[styles.tiny, { color: theme.textMuted }]}>only days you trade count</Text>
+              </View>
+              <View style={styles.rowBetween}>
+                <Text style={[styles.tiny, { color: theme.textSecondary }]}>
+                  ₹{run.capital.toLocaleString('en-IN')} × {leverageOf(run)} margin = buy up to ₹{buyingPower(run).toLocaleString('en-IN')}
+                </Text>
               </View>
               <View style={[styles.track, { backgroundColor: theme.surfaceAlt }]}>
                 <View style={[styles.fill, { width: `${Math.round((progress.day / progress.of) * 100)}%`, backgroundColor: PURPLE }]} />
@@ -413,8 +425,10 @@ export default function TrainingScreen() {
                             </View>
                             <View style={styles.rowBetween}>
                               <Text style={[styles.tiny, { color: theme.textMuted, flex: 1 }]}>
-                                Amount {inr(valid.amount)} · risk {inr(valid.riskAmount)} ({valid.riskPct}% of capital)
-                                {valid.rewardRisk ? ` · reward ${valid.rewardRisk}× risk` : ''}
+                                Amount {inr(valid.amount)} · margin {inr(valid.margin)} at {valid.leverage}× (free {inr(valid.freeMargin)}){'\n'}
+                                Risk {inr(valid.riskAmount)} ({valid.riskPct}% of capital)
+                                {valid.rewardRisk ? ` · reward ${valid.rewardRisk}× risk` : ''}{'\n'}
+                                Est. charges {inr(valid.chargesAtTarget)} at target · {inr(valid.chargesAtStop)} at stop
                               </Text>
                               <TouchableOpacity onPress={resize} accessibilityLabel="Size the quantity to 1% risk">
                                 <Text style={[styles.link, { color: PURPLE }]}>Size to 1%</Text>
@@ -458,7 +472,7 @@ export default function TrainingScreen() {
               <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
                 <Text style={[styles.h3, { color: theme.text }]}>Training trades</Text>
                 {list.map((t) => (
-                  <TradeRow key={t.id} t={t} price={prices[t.symbol]} onExit={exit} theme={theme} />
+                  <TradeRow key={t.id} t={t} price={prices[t.symbol]} onExit={exit} charges={engineConfig.charges} theme={theme} />
                 ))}
                 <Text style={[styles.tiny, { color: theme.textMuted, marginTop: 6 }]}>
                   Closed automatically at the stop-loss, the target, or 3:20 PM. P/L is after estimated charges.

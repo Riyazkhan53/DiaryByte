@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, Te
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../hooks/useTheme';
 import { todayKey } from '../utils/autopay';
-import { DAY_CHOICES, DEFAULT_RISK_PCT, MAX_DAYS, MAX_TRADES_PER_DAY, TRADES_PER_DAY_CHOICES, newTraining } from '../utils/training';
+import { DAY_CHOICES, DEFAULT_LEVERAGE, DEFAULT_RISK_PCT, LEVERAGE_CHOICES, MAX_DAYS, MAX_TRADES_PER_DAY, TRADES_PER_DAY_CHOICES, newTraining } from '../utils/training';
 
 const PURPLE = '#5B3FBF';
 const toInt = (t) => Math.round(Number(String(t).replace(/[^\d]/g, '')) || 0);
@@ -74,7 +74,8 @@ export default function TrainingSetupSheet({ visible, onClose, onStart }) {
   const { theme } = useTheme();
   const [days, setDays] = useState(10);
   const [perDay, setPerDay] = useState(2);
-  const [capital, setCapital] = useState('100000');
+  const [capital, setCapital] = useState('20000');
+  const [leverage, setLeverage] = useState(DEFAULT_LEVERAGE);
   const amount = Math.round(Number(String(capital).replace(/[^\d]/g, '')) || 0);
   const daysOk = days >= 1 && days <= MAX_DAYS;
   const perDayOk = perDay >= 1 && perDay <= MAX_TRADES_PER_DAY;
@@ -125,16 +126,41 @@ export default function TrainingSetupSheet({ visible, onClose, onStart }) {
                 : 'Use at least ₹5,000.'}
             </Text>
 
+            <Text style={[styles.label, { color: theme.text }]}>Intraday margin</Text>
+            <View style={styles.choices}>
+              {LEVERAGE_CHOICES.map((x) => {
+                const on = x === leverage;
+                return (
+                  <TouchableOpacity
+                    key={x}
+                    onPress={() => setLeverage(x)}
+                    style={[styles.choice, { backgroundColor: on ? PURPLE : theme.surfaceAlt, borderColor: on ? PURPLE : 'transparent' }]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={`${x} times margin`}
+                  >
+                    <Text style={[styles.choiceText, { color: on ? '#FFF' : theme.text }]}>{x === 1 ? 'None' : `${x}×`}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={[styles.small, { color: theme.textMuted }]}>
+              {leverage > 1
+                ? `Like a broker’s intraday (MIS) margin: ₹${amount.toLocaleString('en-IN')} can buy up to ₹${(amount * leverage).toLocaleString('en-IN')} of shares. Brokerage and taxes are taken off every trade.`
+                : 'No margin: you can buy only up to your capital.'}
+            </Text>
+
             <View style={[styles.summary, { backgroundColor: `${PURPLE}12` }]}>
               <Text style={[styles.summaryText, { color: theme.text }]}>
                 {daysOk ? days : '?'} trading days · up to {daysOk && perDayOk ? days * perDay : '?'} trades · ₹{amount.toLocaleString('en-IN')}
+                {leverage > 1 ? ` × ${leverage}` : ''}
               </Text>
               <Text style={[styles.small, { color: theme.textSecondary }]}>Trades are intraday: open ones are squared off at 3:20 PM.</Text>
             </View>
 
             <TouchableOpacity
               disabled={!ok}
-              onPress={() => onStart(newTraining({ targetDays: days, tradesPerDay: perDay, capital: amount }, today))}
+              onPress={() => onStart(newTraining({ targetDays: days, tradesPerDay: perDay, capital: amount, leverage }, today))}
               style={[styles.start, { backgroundColor: PURPLE, opacity: ok ? 1 : 0.4 }]}
               accessibilityLabel="Start training"
             >

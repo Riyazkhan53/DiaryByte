@@ -106,7 +106,7 @@ const COLLECTIONS = {
   },
   // Trading training runs: paper trading for a set number of days, then a verdict.
   training: {
-    fields: ['id', 'status', 'market', 'startDate', 'endDate', 'targetDays', 'tradesPerDay', 'capital', 'riskPct', 'result', 'completedAt', 'createdAt', 'updatedAt'],
+    fields: ['id', 'status', 'market', 'startDate', 'endDate', 'targetDays', 'tradesPerDay', 'capital', 'riskPct', 'leverage', 'result', 'completedAt', 'createdAt', 'updatedAt'],
   },
   fnosettings: {
     fields: ['id', 'capital', 'riskPct', 'marginPct', 'riskFreePct', 'autoClose', 'lots', 'updatedAt'],
