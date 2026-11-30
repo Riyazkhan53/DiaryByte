@@ -59,6 +59,7 @@ import {
 } from '../../utils/sip';
 import HScroll from '../../components/HScroll';
 import PortfolioPie from '../../components/PortfolioPie';
+import DematImportSheet from '../../components/DematImportSheet';
 import { mixSlices } from '../../utils/portfolioMix';
 
 const EXPENSES_KEY = '@diarybyte_expenditure';
@@ -153,6 +154,7 @@ export default function InvestmentsScreen() {
   const [payCardId, setPayCardId] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [showMix, setShowMix] = useState(true);
+  const [dematOpen, setDematOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [category, setCategory] = useState('Mutual Funds');
   const [name, setName] = useState('');
@@ -1298,6 +1300,8 @@ export default function InvestmentsScreen() {
         <Ionicons name="add" size={32} color="#FFF" />
       </TouchableOpacity>
 
+      <DematImportSheet visible={dematOpen} onClose={() => setDematOpen(false)} items={items} persist={persist} />
+
       <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={() => setModalVisible(false)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modal, { backgroundColor: theme.sheet }]}>
@@ -1397,6 +1401,23 @@ export default function InvestmentsScreen() {
                 </>
               ) : category === 'Stocks' ? (
                 <>
+                  {editingId ? null : (
+                    <TouchableOpacity
+                      onPress={() => {
+                        setModalVisible(false);
+                        setDematOpen(true);
+                      }}
+                      style={[styles.dematBtn, { borderColor: theme.primary, backgroundColor: theme.surfaceAlt }]}
+                      accessibilityLabel="Import from demat account"
+                    >
+                      <Ionicons name="briefcase-outline" size={18} color={theme.primary} />
+                      <View style={styles.flex}>
+                        <Text style={[styles.dematTitle, { color: theme.text }]}>Import from demat account</Text>
+                        <Text style={[styles.dematSub, { color: theme.textMuted }]}>All your holdings at once: broker Excel / CSV, paste, or Zerodha</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+                    </TouchableOpacity>
+                  )}
                   <View style={[styles.segment, { backgroundColor: theme.surfaceAlt }]}>
                     {MARKETS.map((m) => (
                       <TouchableOpacity
@@ -2078,6 +2099,9 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { flex: 1, paddingHorizontal: 16, paddingTop: 16 },
   visibleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dematBtn: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 12 },
+  dematTitle: { fontSize: 14, fontWeight: '700' },
+  dematSub: { fontSize: 11, marginTop: 1 },
   mixBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4, marginBottom: 6 },
   mixBtnText: { fontSize: 12, fontWeight: '700' },
   list: { paddingBottom: 90 },
