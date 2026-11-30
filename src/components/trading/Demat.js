@@ -133,7 +133,7 @@ export default function Demat({ header }) {
   };
 
   const removeEntry = (e) =>
-    confirmDelete('Delete entry', `Remove the ${formatDate(e.date)} ${e.kind === 'pnl' ? 'P/L' : e.kind === 'deposit' ? 'deposit' : 'withdrawal'} of ${inr(e.amount)}?`, () =>
+    confirmDelete('Delete entry', `Remove the ${formatDate(e.date)} ${e.kind === 'pnl' ? 'P/L' : e.kind === 'deposit' ? 'deposit' : e.kind === 'invest' ? 'share purchase' : 'withdrawal'} of ${inr(e.amount)}?`, () =>
       persist(docs.filter((d) => d.id !== e.id))
     );
 

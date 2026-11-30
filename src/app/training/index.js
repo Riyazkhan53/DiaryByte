@@ -15,16 +15,20 @@ import {
   RESULT_COLOR,
   TRAINING_KEY,
   activeTraining,
+  buyingPower,
+  checkTrade,
+  leverageOf,
+  draftTrade,
   engineAgrees,
   trainingProgress,
   trainingResult,
-  trainingSize,
   trainingTrades,
 } from '../../utils/training';
 
 const PURPLE = '#5B3FBF';
 const GREEN = '#2DA44E';
 const RED = '#E5383B';
+const AMBER = '#B7791F';
 const STATE_TEXT = {
   'BUY CANDIDATE': 'BUY entry',
   'SELL CANDIDATE': 'SELL entry',
@@ -36,9 +40,10 @@ const inr = (n) => `${n < 0 ? '−' : ''}₹${Math.abs(Math.round(n * 100) / 100
 const signed = (n) => `${n > 0 ? '+' : ''}${inr(n)}`;
 // Whole rupees for the summary tiles, so they fit a phone's width.
 const whole = (n) => `${n < 0 ? '−' : n > 0 ? '+' : ''}₹${Math.abs(Math.round(n)).toLocaleString('en-IN')}`;
-const netOf = (t, price) => {
+// P/L after brokerage + taxes (your broker's charges from My Trading, or a discount broker's).
+const netOf = (t, price, charges) => {
   const g = tradePnl(t, price);
-  return g == null ? null : g - (tradeCosts(t, price) || 0);
+  return g == null ? null : g - (tradeCosts(t, price, charges) || 0);
 };
 const istMinutes = (ms) => {
   const d = new Date(ms + 330 * 60000);
@@ -57,6 +62,24 @@ function Stat({ label, value, color, theme }) {
     </View>
   );
 }
+
+/** A labelled number box in the trade form. */
+function Field({ label, value, onChange, theme, integer }) {
+  return (
+    <View style={styles.field}>
+      <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>{label}</Text>
+      <TextInput
+        value={value}
+        onChangeText={(t) => onChange(t.replace(integer ? /[^\d]/g : /[^\d.]/g, ''))}
+        keyboardType={integer ? 'number-pad' : 'decimal-pad'}
+        style={[styles.fieldInput, { color: theme.text, borderColor: theme.border, backgroundColor: theme.surface }]}
+        accessibilityLabel={label}
+      />
+    </View>
+  );
+}
+
+const toForm = (d) => ({ side: d.side, entry: d.entry ? String(d.entry) : '', stop: d.stop ? String(d.stop) : '', target: d.target ? String(d.target) : '', qty: d.quantity ? String(d.quantity) : '', qtyTouched: false });
 
 function ResultCard({ run, theme }) {
   const r = run.result;
@@ -106,10 +129,11 @@ function ResultCard({ run, theme }) {
   );
 }
 
-function TradeRow({ t, price, onExit, theme }) {
+function TradeRow({ t, price, onExit, charges, theme }) {
   const open = t.status !== 'closed';
   const at = open ? price : t.exitPrice;
-  const net = at ? netOf(t, at) : null;
+  const net = at ? netOf(t, at, charges) : null;
+  const cost = at ? tradeCosts(t, at, charges) : null;
   return (
     <View style={[styles.tradeRow, { borderColor: theme.border }]}>
       <View style={styles.flex}>
@@ -120,6 +144,7 @@ function TradeRow({ t, price, onExit, theme }) {
         <Text style={[styles.tiny, { color: theme.textMuted }]}>
           {t.entryDate} · in {t.entryPrice} · stop {t.stopLoss} · target {t.target}
           {open ? (price ? ` · now ${price}` : '') : ` · out ${t.exitPrice} (${exitReasonLabel(t.exitReason)})`}
+          {cost ? ` · charges ${inr(cost)}` : ''}
         </Text>
       </View>
       {net != null ? <Text style={[styles.tradePnl, { color: net >= 0 ? GREEN : RED }]}>{signed(net)}</Text> : null}
@@ -148,6 +173,8 @@ export default function TrainingScreen() {
   const [symbol, setSymbol] = useState('');
   const [check, setCheck] = useState({ loading: false, error: null, ev: null, symbol: null });
   const [prices, setPrices] = useState({});
+  // The trade you're about to take: prefilled from the engine, all editable.
+  const [form, setForm] = useState(null);
   const today = todayKey();
 
   useEffect(() => {
@@ -180,8 +207,10 @@ export default function TrainingScreen() {
     };
   }, [openSymbols]);
 
-  const closedNet = list.filter((t) => t.status === 'closed' && t.exitPrice > 0).reduce((s, t) => s + (netOf(t, t.exitPrice) || 0), 0);
-  const openNet = list.filter((t) => t.status !== 'closed').reduce((s, t) => s + (netOf(t, prices[t.symbol]) || 0), 0);
+  const closedNet = list.filter((t) => t.status === 'closed' && t.exitPrice > 0).reduce((s, t) => s + (netOf(t, t.exitPrice, engineConfig.charges) || 0), 0);
+  const openNet = list.filter((t) => t.status !== 'closed').reduce((s, t) => s + (netOf(t, prices[t.symbol], engineConfig.charges) || 0), 0);
+  // Margin the open trades block (their value ÷ leverage).
+  const openAmount = list.filter((t) => t.status !== 'closed').reduce((s, t) => s + (t.entryPrice || 0) * (t.quantity || 0), 0);
   const past = runs.filter((r) => r.status === 'completed' && r.result).sort((a, b) => String(b.completedAt).localeCompare(String(a.completedAt)));
 
   const ask = (raw) => {
@@ -191,16 +220,33 @@ export default function TrainingScreen() {
     setSymbol(shortSymbol(sym));
     setCheck({ loading: true, error: null, ev: null, symbol: sym });
     evaluateSymbol(sym, 'NSE')
-      .then((ev) => setCheck({ loading: false, error: null, ev, symbol: sym }))
+      .then((ev) => {
+        setCheck({ loading: false, error: null, ev, symbol: sym });
+        setForm(toForm(draftTrade(ev, ev.plan?.side || ev.side || 'long', run, engineConfig)));
+      })
       .catch((e) => setCheck({ loading: false, error: errorText(e), ev: null, symbol: sym }));
   };
 
   const ev = check.ev;
-  const plan = ev?.plan;
-  const side = plan?.side || ev?.side || 'long';
-  const size = run && plan?.entry && plan?.stop ? trainingSize(run, engineConfig, { side, entry: plan.entry, stop: plan.stop }) : null;
+  const side = form?.side || 'long';
+  const num = (t) => Number(t) || 0;
+  const draft = form ? { side, entry: num(form.entry), stop: num(form.stop), target: num(form.target), quantity: num(form.qty) } : null;
+  const valid = run && draft ? checkTrade(run, draft, { openAmount, charges: engineConfig.charges }) : null;
   const agrees = engineAgrees(ev, side);
   const marketOpen = !!ev?.data?.marketOpen;
+  // Switch buy / sell: stop and target flip around the entry; quantity re-sized unless you typed one.
+  const pickSide = (next) => {
+    if (!form || next === form.side) return;
+    const d = draftTrade(ev, next, run, engineConfig, num(form.entry));
+    setForm({ ...toForm(d), entry: form.entry, qty: form.qtyTouched ? form.qty : d.quantity ? String(d.quantity) : '', qtyTouched: form.qtyTouched });
+  };
+  const setField = (k) => (v) => setForm((f) => ({ ...f, [k]: v, ...(k === 'qty' ? { qtyTouched: true } : {}) }));
+  // Quantity for 1% risk to the stop you've set (or the engine's, if yours isn't valid yet).
+  const resize = () => {
+    const yours = checkTrade(run, { ...draft, quantity: 1 }).ok;
+    const sized = yours ? draftTrade({ plan: { entry: draft.entry, stop: draft.stop, target: draft.target } }, side, run, engineConfig) : draftTrade(ev, side, run, engineConfig, num(form.entry));
+    setForm((f) => ({ ...f, qty: sized.quantity ? String(sized.quantity) : f.qty, qtyTouched: false }));
+  };
 
   const take = () => {
     const now = new Date().toISOString();
@@ -210,10 +256,10 @@ export default function TrainingScreen() {
       name: shortSymbol(check.symbol),
       market: 'IN',
       side,
-      entryPrice: plan.entry,
-      quantity: size.quantity,
-      stopLoss: plan.stop,
-      target: plan.target,
+      entryPrice: draft.entry,
+      quantity: draft.quantity,
+      stopLoss: draft.stop,
+      target: draft.target,
       entryDate: today,
       status: 'open',
       autoClose: true,
@@ -227,6 +273,7 @@ export default function TrainingScreen() {
       updatedAt: now,
     };
     persistTrades([trade, ...trades]);
+    setForm(null);
     setCheck({ loading: false, error: null, ev: null, symbol: null });
     setSymbol('');
   };
@@ -247,7 +294,7 @@ export default function TrainingScreen() {
     });
 
   const finish = () => {
-    const result = trainingResult(run, trades);
+    const result = trainingResult(run, trades, engineConfig.charges);
     const now = new Date().toISOString();
     persistRuns(runs.map((r) => (r.id === run.id ? { ...r, status: 'completed', result, completedAt: now, updatedAt: now } : r)));
   };
@@ -284,6 +331,11 @@ export default function TrainingScreen() {
                   {progress.day} of {progress.of} days traded
                 </Text>
                 <Text style={[styles.tiny, { color: theme.textMuted }]}>only days you trade count</Text>
+              </View>
+              <View style={styles.rowBetween}>
+                <Text style={[styles.tiny, { color: theme.textSecondary }]}>
+                  ₹{run.capital.toLocaleString('en-IN')} × {leverageOf(run)} margin = buy up to ₹{buyingPower(run).toLocaleString('en-IN')}
+                </Text>
               </View>
               <View style={[styles.track, { backgroundColor: theme.surfaceAlt }]}>
                 <View style={[styles.fill, { width: `${Math.round((progress.day / progress.of) * 100)}%`, backgroundColor: PURPLE }]} />
@@ -341,24 +393,71 @@ export default function TrainingScreen() {
                             • {r}
                           </Text>
                         ))}
-                        {plan?.entry && plan?.stop && size?.ok ? (
+                        {form && draft.entry > 0 ? (
                           <>
-                            <Text style={[styles.line, { color: theme.text }]}>
-                              {side === 'short' ? 'SELL' : 'BUY'} {size.quantity} at {plan.entry} · stop {plan.stop} · target {plan.target}
-                            </Text>
-                            <Text style={[styles.tiny, { color: theme.textMuted }]}>
-                              Risks about {inr(size.maxLoss)} ({run.riskPct || 1}% of capital) · uses {inr(size.cashUsed)}
-                            </Text>
+                            <View style={[styles.sideRow, { backgroundColor: theme.surface }]}>
+                              {[
+                                { key: 'long', label: 'BUY', color: GREEN },
+                                { key: 'short', label: 'SELL', color: RED },
+                              ].map((o) => {
+                                const on = side === o.key;
+                                return (
+                                  <TouchableOpacity
+                                    key={o.key}
+                                    onPress={() => pickSide(o.key)}
+                                    style={[styles.sideBtn, on && { backgroundColor: o.color }]}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: on }}
+                                    accessibilityLabel={o.label}
+                                  >
+                                    <Text style={[styles.sideText, { color: on ? '#FFF' : theme.textSecondary }]}>{o.label}</Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                            <View style={styles.fields}>
+                              <Field label="Entry ₹" value={form.entry} onChange={setField('entry')} theme={theme} />
+                              <Field label="Quantity" value={form.qty} onChange={setField('qty')} theme={theme} integer />
+                            </View>
+                            <View style={styles.fields}>
+                              <Field label="Stop-loss ₹" value={form.stop} onChange={setField('stop')} theme={theme} />
+                              <Field label="Target ₹" value={form.target} onChange={setField('target')} theme={theme} />
+                            </View>
+                            <View style={styles.rowBetween}>
+                              <Text style={[styles.tiny, { color: theme.textMuted, flex: 1 }]}>
+                                Amount {inr(valid.amount)} · margin {inr(valid.margin)} at {valid.leverage}× (free {inr(valid.freeMargin)}){'\n'}
+                                Risk {inr(valid.riskAmount)} ({valid.riskPct}% of capital)
+                                {valid.rewardRisk ? ` · reward ${valid.rewardRisk}× risk` : ''}{'\n'}
+                                Est. charges {inr(valid.chargesAtTarget)} at target · {inr(valid.chargesAtStop)} at stop
+                              </Text>
+                              <TouchableOpacity onPress={resize} accessibilityLabel="Size the quantity to 1% risk">
+                                <Text style={[styles.link, { color: PURPLE }]}>Size to 1%</Text>
+                              </TouchableOpacity>
+                            </View>
+                            {!agrees ? (
+                              <Text style={[styles.tiny, { color: AMBER }]}>
+                                The engine says {STATE_TEXT[ev.state] || ev.state}: a {side === 'short' ? 'SELL' : 'BUY'} here goes against it and counts in your result.
+                              </Text>
+                            ) : null}
+                            {valid.riskPct > 2 ? <Text style={[styles.tiny, { color: AMBER }]}>Risk is over 2% of your capital on one trade.</Text> : null}
+                            {!valid.ok ? <Text style={[styles.tiny, { color: RED }]}>{valid.reason}</Text> : null}
                             {marketOpen ? (
-                              <TouchableOpacity onPress={confirmTake} style={[styles.primary, { backgroundColor: agrees ? GREEN : theme.textMuted }]} accessibilityLabel="Take this trade">
-                                <Text style={styles.primaryText}>{agrees ? 'Take this trade' : 'Take it anyway (against the engine)'}</Text>
+                              <TouchableOpacity
+                                onPress={confirmTake}
+                                disabled={!valid.ok}
+                                style={[styles.primary, { backgroundColor: side === 'short' ? RED : GREEN, opacity: valid.ok ? 1 : 0.4 }]}
+                                accessibilityLabel={`${side === 'short' ? 'Sell' : 'Buy'} ${draft.quantity} shares`}
+                              >
+                                <Text style={styles.primaryText}>
+                                  {side === 'short' ? 'SELL' : 'BUY'} {draft.quantity || ''} {shortSymbol(check.symbol)}
+                                </Text>
                               </TouchableOpacity>
                             ) : (
                               <Text style={[styles.line, { color: theme.textMuted }]}>Market is closed: training trades open 9:15 AM – 3:20 PM.</Text>
                             )}
                           </>
                         ) : (
-                          <Text style={[styles.line, { color: theme.textMuted }]}>{size?.reason || plan?.reason || 'No trade plan right now.'}</Text>
+                          <Text style={[styles.line, { color: theme.textMuted }]}>No price for this stock right now.</Text>
                         )}
                       </View>
                     ) : null}
@@ -373,7 +472,7 @@ export default function TrainingScreen() {
               <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
                 <Text style={[styles.h3, { color: theme.text }]}>Training trades</Text>
                 {list.map((t) => (
-                  <TradeRow key={t.id} t={t} price={prices[t.symbol]} onExit={exit} theme={theme} />
+                  <TradeRow key={t.id} t={t} price={prices[t.symbol]} onExit={exit} charges={engineConfig.charges} theme={theme} />
                 ))}
                 <Text style={[styles.tiny, { color: theme.textMuted, marginTop: 6 }]}>
                   Closed automatically at the stop-loss, the target, or 3:20 PM. P/L is after estimated charges.
@@ -428,7 +527,15 @@ const styles = StyleSheet.create({
   chip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 5 },
   chipText: { fontSize: 12, fontWeight: '700' },
   spin: { marginVertical: 8 },
-  evBox: { borderRadius: 12, padding: 12, gap: 4 },
+  evBox: { borderRadius: 12, padding: 12, gap: 6 },
+  sideRow: { flexDirection: 'row', borderRadius: 12, padding: 3, gap: 3, marginTop: 4 },
+  sideBtn: { flex: 1, alignItems: 'center', borderRadius: 10, paddingVertical: 9 },
+  sideText: { fontSize: 14, fontWeight: '900', letterSpacing: 1 },
+  fields: { flexDirection: 'row', gap: 8 },
+  field: { flex: 1 },
+  fieldLabel: { fontSize: 11, fontWeight: '700', marginBottom: 3 },
+  fieldInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15, fontWeight: '700' },
+  link: { fontSize: 12, fontWeight: '800' },
   evState: { fontSize: 14, fontWeight: '800' },
   tradeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   tradeName: { fontSize: 13, fontWeight: '700' },

@@ -38,7 +38,7 @@ export function TrainingSection({ sectionStyle, titleStyle, hintStyle }) {
           <Text style={[styles.label, { color: theme.text }]}>Training mode</Text>
           <Text style={[styles.sub, { color: theme.textMuted }]}>
             {active
-              ? `${active.targetDays} days · ${active.tradesPerDay}/day · ₹${active.capital.toLocaleString('en-IN')} · only days you trade count`
+              ? `${active.targetDays} days · ${active.tradesPerDay}/day · ₹${active.capital.toLocaleString('en-IN')} × ${active.leverage || 5} margin`
               : 'Paper trade with the engine, then get a verdict'}
           </Text>
         </View>
