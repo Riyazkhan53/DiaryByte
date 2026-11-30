@@ -270,18 +270,6 @@ export function fetchIpoNews(name) {
   return request(`/api/ipos/news?name=${encodeURIComponent(name)}`);
 }
 
-// ------- Demat import -------
-
-/** Read a holdings statement: { fileBase64, fileName } or { text } → { holdings, count, unmatched }. */
-export function parseDematStatement(payload) {
-  return request('/api/demat/parse', { method: 'POST', body: JSON.stringify(payload) });
-}
-
-/** Zerodha holdings through Kite Connect: { holdings }. Errors carry code 'not_configured' | 'login' and loginUrl. */
-export function fetchKiteHoldings() {
-  return request('/api/kite/holdings');
-}
-
 // ------- Stock screener -------
 
 /** Screener rows for ~100–200 NSE stocks: { rows, universe, fetchedAt, refreshing, fundamentals }. `refresh` starts a new scan. */

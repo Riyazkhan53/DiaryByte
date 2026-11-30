@@ -419,25 +419,6 @@ function createApp() {
     }
   });
 
-  // Import holdings from a demat / broker statement (Excel, CSV or pasted text).
-  // POST /api/demat/parse { fileBase64?, fileName?, text? } → { holdings, count, unmatched }
-  app.post('/api/demat/parse', async (req, res) => {
-    try {
-      res.json(await require('./dematImport').parseStatement(req.body || {}));
-    } catch (error) {
-      res.status(400).json({ error: error.message });
-    }
-  });
-  // Zerodha holdings through Kite Connect: { holdings } or { error, code: 'not_configured' | 'login', loginUrl }.
-  app.get('/api/kite/holdings', async (req, res) => {
-    try {
-      const { kiteHoldings } = require('./engine/providers');
-      res.json({ holdings: require('./dematImport').fromKiteHoldings(await kiteHoldings()) });
-    } catch (error) {
-      res.status(error.code ? 409 : 502).json({ error: error.message, code: error.code || null, loginUrl: error.code === 'login' ? kiteLoginUrl() : null });
-    }
-  });
-
   app.get('/api/kite/login-url', (req, res) => {
     if (!kiteConfigured()) return res.status(400).json({ error: 'KITE_API_KEY and KITE_API_SECRET are not set on the server' });
     res.json({ url: kiteLoginUrl() });

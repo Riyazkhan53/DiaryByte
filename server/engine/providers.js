@@ -185,18 +185,8 @@ function kiteStatus() {
   };
 }
 
-/** Your Zerodha holdings (Kite /portfolio/holdings). Needs today's Kite login. */
-async function kiteHoldings() {
-  if (!kiteConfigured()) throw Object.assign(new Error('Kite Connect isn’t set up on the server'), { code: 'not_configured' });
-  await loadKiteToken();
-  if (!accessToken || tokenExpired) throw Object.assign(new Error('Log in to Kite first (it expires every morning)'), { code: 'login' });
-  const body = await kiteGet('/portfolio/holdings');
-  return body?.data || [];
-}
-
 module.exports = {
   activeProvider,
-  kiteHoldings,
   kiteStatus,
   kiteLoginUrl,
   kiteCreateSession,
