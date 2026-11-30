@@ -7,6 +7,7 @@ import TrainingSetupSheet from '../../components/TrainingSetupSheet';
 import { useTheme } from '../../hooks/useTheme';
 import { useSyncedCollection } from '../../hooks/useSyncedCollection';
 import { evaluateSymbol, fetchStockQuotes } from '../../services/api';
+import { refreshFromServer } from '../../services/sync';
 import { todayKey } from '../../utils/autopay';
 import { confirmAction } from '../../utils/confirm';
 import { marketConfig, shortSymbol } from '../../utils/engineMarket';
@@ -21,6 +22,7 @@ import {
   draftTrade,
   engineAgrees,
   trainingProgress,
+  trainingClosesDue,
   trainingResult,
   trainingTrades,
 } from '../../utils/training';
@@ -191,12 +193,20 @@ export default function TrainingScreen() {
   const list = run ? trainingTrades(trades, run) : [];
   const openSymbols = [...new Set(list.filter((t) => t.status !== 'closed').map((t) => t.symbol))].join(',');
 
-  // Live prices for open training trades (the server closes them at the stop / target / 3:20 PM).
+  // The server closes trades at the stop / target / 3:20 PM: bring its copy
+  // in when the screen opens (a trade closed there would otherwise look open).
+  useEffect(() => {
+    refreshFromServer('trades', '@diarybyte_trades').catch(() => {});
+  }, []);
+
+  // Live prices for open training trades, every minute, with the server's copy.
   useEffect(() => {
     if (!openSymbols) return undefined;
     let live = true;
     const load = () =>
-      fetchStockQuotes(openSymbols.split(','))
+      refreshFromServer('trades', '@diarybyte_trades')
+        .catch(() => {})
+        .then(() => fetchStockQuotes(openSymbols.split(',')))
         .then((r) => live && setPrices(Object.fromEntries(Object.entries(r.quotes || {}).map(([k, q]) => [k, q.price]))))
         .catch(() => {});
     load();
@@ -206,6 +216,23 @@ export default function TrainingScreen() {
       clearInterval(timer);
     };
   }, [openSymbols]);
+
+  // Close here too, the moment a live price crosses the stop / target (or at
+  // 3:20 PM): the same rule as the server, so it holds even if the server missed a check.
+  const due = clock ? trainingClosesDue(list, prices, today, istMinutes(clock)) : [];
+  const dueKey = due.map((d) => `${d.id}:${d.exitReason}`).join(',');
+  useEffect(() => {
+    if (!dueKey) return;
+    const now = new Date().toISOString();
+    const byId = new Map(due.map((d) => [d.id, d]));
+    persistTrades(
+      trades.map((t) => {
+        const d = byId.get(t.id);
+        return d && t.status !== 'closed' ? { ...t, status: 'closed', exitPrice: d.exitPrice, exitDate: today, exitReason: d.exitReason, closedBy: 'auto', updatedAt: now } : t;
+      })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per newly due set
+  }, [dueKey]);
 
   const closedNet = list.filter((t) => t.status === 'closed' && t.exitPrice > 0).reduce((s, t) => s + (netOf(t, t.exitPrice, engineConfig.charges) || 0), 0);
   const openNet = list.filter((t) => t.status !== 'closed').reduce((s, t) => s + (netOf(t, prices[t.symbol], engineConfig.charges) || 0), 0);

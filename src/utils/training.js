@@ -287,3 +287,31 @@ export function checkTrade(run, { side, entry, stop, target, quantity }, { openA
   }
   return { ...out, ok: true, reason: null };
 }
+
+/** Minutes past midnight in India (IST) at `ms`. */
+export const istMinutesAt = (ms) => {
+  const d = new Date(ms + 330 * 60000);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+};
+export const SQUARE_OFF_MINUTES = 15 * 60 + 20;
+
+/**
+ * Open training trades that should close now, the same rules as the server:
+ * at the stop-loss or target once the live price reaches it, else squared off
+ * at 3:20 PM IST (or later if left open from an earlier day).
+ * [{ id, exitPrice, exitReason: 'stop' | 'target' | 'eod' }]
+ */
+export function trainingClosesDue(trades, prices, today, minutesIst) {
+  return (trades || [])
+    .filter((t) => t.training && t.status !== 'closed')
+    .map((t) => {
+      const price = prices?.[t.symbol];
+      if (!(price > 0)) return null;
+      const d = t.side === 'short' ? -1 : 1;
+      if (t.stopLoss > 0 && (price - t.stopLoss) * d <= 0) return { id: t.id, exitPrice: t.stopLoss, exitReason: 'stop' };
+      if (t.target > 0 && (price - t.target) * d >= 0) return { id: t.id, exitPrice: t.target, exitReason: 'target' };
+      if (minutesIst >= SQUARE_OFF_MINUTES || (t.entryDate && t.entryDate < today)) return { id: t.id, exitPrice: price, exitReason: 'eod' };
+      return null;
+    })
+    .filter(Boolean);
+}

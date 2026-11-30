@@ -164,11 +164,25 @@ function inLocalQueue(storageKey, task) {
  * Add server items this device doesn't have, except ones it deleted.
  * Items on both sides keep this device's version.
  */
-function mergeWithRemote(local, remote, deleted) {
+function mergeWithRemote(local, remote, deleted, queued = {}) {
   const have = new Set(local.map((item) => item.id));
   const gone = new Set(deleted);
+  const byId = new Map(remote.filter((item) => item && item.id).map((item) => [item.id, item]));
+  // Items this device hasn't changed take the server's copy when it is newer
+  // (the server closes paper trades at their stop / target, another device
+  // edits): otherwise a stale copy here would hide, or push back over, it.
+  let changed = false;
+  const updated = local.map((item) => {
+    const r = item && byId.get(item.id);
+    if (!r || queued[item.id] || gone.has(item.id)) return item;
+    if (String(r.updatedAt || '') > String(item.updatedAt || '') && JSON.stringify(r) !== JSON.stringify(item)) {
+      changed = true;
+      return r;
+    }
+    return item;
+  });
   const extra = remote.filter((item) => item && item.id && !have.has(item.id) && !gone.has(item.id));
-  return extra.length ? [...local, ...extra] : local;
+  return extra.length || changed ? [...updated, ...extra] : local;
 }
 
 // ------- real-time push (local → server) -------
@@ -185,7 +199,7 @@ async function pushMerged(collection, storageKey) {
   const { merged, deleted, pending, queued } = await inLocalQueue(storageKey, async () => {
     const local = await readLocal(storageKey);
     const deletedIds = await readDeleted(storageKey);
-    const result = mergeWithRemote(local, remote, deletedIds);
+    const result = mergeWithRemote(local, remote, deletedIds, await readQueue(storageKey));
     if (result !== local) {
       await writeLocal(storageKey, result);
       notifyLocal(storageKey, result);
@@ -198,7 +212,11 @@ async function pushMerged(collection, storageKey) {
     };
   });
 
-  await pushCollection(collection, merged, deleted);
+  // Send only what this device changed (the queue), so a push never writes
+  // an old copy over the server's newer one. Saves from before the queue
+  // existed (pending but no queue) still send everything.
+  const queuedIds = new Set(Object.keys(queued || {}));
+  await pushCollection(collection, queuedIds.size ? merged.filter((item) => queuedIds.has(item.id)) : merged, deleted);
 
   // Only clear what this push covered; edits made meanwhile stay queued.
   await inLocalQueue(storageKey, async () => {
@@ -323,6 +341,24 @@ export async function pullFromServer(collection, storageKey) {
  * Pull every synced collection. Returns per-collection results so the
  * Settings screen can show a summary.
  */
+/**
+ * Bring the server's newer copies into this device without pushing (items
+ * you changed and haven't synced yet are kept). Returns the merged list.
+ */
+export async function refreshFromServer(collection, storageKey) {
+  if (isGuest()) return readLocal(storageKey);
+  const remote = await fetchCollection(collection);
+  return inLocalQueue(storageKey, async () => {
+    const local = await readLocal(storageKey);
+    const result = mergeWithRemote(local, remote, await readDeleted(storageKey), await readQueue(storageKey));
+    if (result !== local) {
+      await writeLocal(storageKey, result);
+      notifyLocal(storageKey, result);
+    }
+    return result;
+  });
+}
+
 export async function pullAllFromServer() {
   const results = [];
   for (const { collection, storageKey } of SYNCED_COLLECTIONS) {
