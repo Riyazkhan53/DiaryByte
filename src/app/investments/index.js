@@ -58,7 +58,7 @@ import {
   upcomingSipMonths,
 } from '../../utils/sip';
 import HScroll from '../../components/HScroll';
-import PortfolioPie from '../../components/PortfolioPie';
+import PortfolioChart from '../../components/PortfolioChart';
 import { DEMAT_STORAGE_KEY, accountBalance, accountsOf } from '../../utils/demat';
 import DematImportSheet from '../../components/DematImportSheet';
 import { mixSlices } from '../../utils/portfolioMix';
@@ -1159,7 +1159,7 @@ export default function InvestmentsScreen() {
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
             showMix && mix.length ? (
-              <PortfolioPie
+              <PortfolioChart
                 key={filter}
                 slices={mix}
                 title={mixTitle}
