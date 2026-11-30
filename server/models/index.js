@@ -181,6 +181,10 @@ const COLLECTIONS = {
       'symbol',
       'exchange',
       'quantity',
+      // imported from a demat / broker statement: the ISIN, and when
+      'isin',
+      'importedFrom',
+      'importedAt',
       'price',
       'priceCurrency',
       'priceDate',
