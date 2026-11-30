@@ -226,14 +226,20 @@ export const RESULT_COLOR = { ready: '#2DA44E', almost: '#F59E0B', not_ready: '#
 
 const r2 = (n) => Math.round(n * 100) / 100;
 
+/** Most whole shares the free buying power (capital × margin, less open trades) buys at `entry`. */
+export function maxShares(run, entry, openAmount = 0) {
+  if (!(entry > 0)) return 0;
+  return Math.max(0, Math.floor((buyingPower(run) - (openAmount || 0)) / entry));
+}
+
 /**
  * A prefilled trade for the "Take a trade" form, on the side you pick:
  * entry at the engine's price, stop and target at the engine plan's
  * distances (mirrored for the other side; 1% / 2% when it has no plan),
- * quantity from the engine's sizing. Every field stays editable.
- * { side, entry, stop, target, quantity }
+ * quantity the most the free buying power buys (₹20,000 × 5 = ₹1,00,000).
+ * Every field stays editable. { side, entry, stop, target, quantity }
  */
-export function draftTrade(evaluation, side, run, engineConfig, entryOverride) {
+export function draftTrade(evaluation, side, run, engineConfig, entryOverride, openAmount = 0) {
   const plan = evaluation?.plan;
   const entry = r2(entryOverride > 0 ? entryOverride : plan?.entry || evaluation?.price || evaluation?.candle?.close || 0);
   if (!(entry > 0)) return { side, entry: 0, stop: 0, target: 0, quantity: 0 };
@@ -242,8 +248,7 @@ export function draftTrade(evaluation, side, run, engineConfig, entryOverride) {
   const d = side === 'short' ? -1 : 1;
   const stop = r2(entry - d * stopDist);
   const target = r2(entry + d * targetDist);
-  const size = trainingSize(run, engineConfig, { side, entry, stop });
-  return { side, entry, stop, target, quantity: size.ok ? size.quantity : 0 };
+  return { side, entry, stop, target, quantity: maxShares(run, entry, openAmount) };
 }
 
 /**
@@ -286,4 +291,32 @@ export function checkTrade(run, { side, entry, stop, target, quantity }, { openA
     };
   }
   return { ...out, ok: true, reason: null };
+}
+
+/** Minutes past midnight in India (IST) at `ms`. */
+export const istMinutesAt = (ms) => {
+  const d = new Date(ms + 330 * 60000);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+};
+export const SQUARE_OFF_MINUTES = 15 * 60 + 20;
+
+/**
+ * Open training trades that should close now, the same rules as the server:
+ * at the stop-loss or target once the live price reaches it, else squared off
+ * at 3:20 PM IST (or later if left open from an earlier day).
+ * [{ id, exitPrice, exitReason: 'stop' | 'target' | 'eod' }]
+ */
+export function trainingClosesDue(trades, prices, today, minutesIst) {
+  return (trades || [])
+    .filter((t) => t.training && t.status !== 'closed')
+    .map((t) => {
+      const price = prices?.[t.symbol];
+      if (!(price > 0)) return null;
+      const d = t.side === 'short' ? -1 : 1;
+      if (t.stopLoss > 0 && (price - t.stopLoss) * d <= 0) return { id: t.id, exitPrice: t.stopLoss, exitReason: 'stop' };
+      if (t.target > 0 && (price - t.target) * d >= 0) return { id: t.id, exitPrice: t.target, exitReason: 'target' };
+      if (minutesIst >= SQUARE_OFF_MINUTES || (t.entryDate && t.entryDate < today)) return { id: t.id, exitPrice: price, exitReason: 'eod' };
+      return null;
+    })
+    .filter(Boolean);
 }

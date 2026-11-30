@@ -485,6 +485,7 @@ function createApp() {
   // ids listed in `deleted`. Items the app didn't send are left alone, so a
   // device that is missing data (or an older app version that sends no
   // `deleted` list) can never wipe anything. Deleted items go to the trash.
+  const SERVER_WRITTEN = new Set(['trades']);
   app.put('/api/:collection', async (req, res) => {
     const { collection } = req.params;
     if (!getCollectionNames().includes(collection)) {
@@ -504,9 +505,18 @@ function createApp() {
       );
       const Model = getModel(collection);
 
-      if (cleaned.length > 0) {
+      // Collections the server also writes (paper trades it auto-closes):
+      // never let an older copy from an app overwrite a newer one.
+      let toWrite = cleaned;
+      if (SERVER_WRITTEN.has(collection) && cleaned.length) {
+        const stored = await Model.find({ id: { $in: cleaned.map((i) => i.id) } }, { id: 1, updatedAt: 1 }).lean();
+        const newer = new Map(stored.map((d) => [d.id, String(d.updatedAt || '')]));
+        toWrite = cleaned.filter((item) => !(newer.get(item.id) > String(item.updatedAt || '')));
+      }
+
+      if (toWrite.length > 0) {
         await Model.bulkWrite(
-          cleaned.map((item) => ({
+          toWrite.map((item) => ({
             replaceOne: { filter: { id: item.id }, replacement: item, upsert: true },
           })),
           { ordered: false }
