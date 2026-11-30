@@ -226,14 +226,20 @@ export const RESULT_COLOR = { ready: '#2DA44E', almost: '#F59E0B', not_ready: '#
 
 const r2 = (n) => Math.round(n * 100) / 100;
 
+/** Most whole shares the free buying power (capital × margin, less open trades) buys at `entry`. */
+export function maxShares(run, entry, openAmount = 0) {
+  if (!(entry > 0)) return 0;
+  return Math.max(0, Math.floor((buyingPower(run) - (openAmount || 0)) / entry));
+}
+
 /**
  * A prefilled trade for the "Take a trade" form, on the side you pick:
  * entry at the engine's price, stop and target at the engine plan's
  * distances (mirrored for the other side; 1% / 2% when it has no plan),
- * quantity from the engine's sizing. Every field stays editable.
- * { side, entry, stop, target, quantity }
+ * quantity the most the free buying power buys (₹20,000 × 5 = ₹1,00,000).
+ * Every field stays editable. { side, entry, stop, target, quantity }
  */
-export function draftTrade(evaluation, side, run, engineConfig, entryOverride) {
+export function draftTrade(evaluation, side, run, engineConfig, entryOverride, openAmount = 0) {
   const plan = evaluation?.plan;
   const entry = r2(entryOverride > 0 ? entryOverride : plan?.entry || evaluation?.price || evaluation?.candle?.close || 0);
   if (!(entry > 0)) return { side, entry: 0, stop: 0, target: 0, quantity: 0 };
@@ -242,8 +248,7 @@ export function draftTrade(evaluation, side, run, engineConfig, entryOverride) {
   const d = side === 'short' ? -1 : 1;
   const stop = r2(entry - d * stopDist);
   const target = r2(entry + d * targetDist);
-  const size = trainingSize(run, engineConfig, { side, entry, stop });
-  return { side, entry, stop, target, quantity: size.ok ? size.quantity : 0 };
+  return { side, entry, stop, target, quantity: maxShares(run, entry, openAmount) };
 }
 
 /**

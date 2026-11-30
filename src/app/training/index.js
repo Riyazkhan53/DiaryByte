@@ -21,6 +21,8 @@ import {
   leverageOf,
   draftTrade,
   engineAgrees,
+  maxShares,
+  trainingSize,
   trainingProgress,
   trainingClosesDue,
   trainingResult,
@@ -249,7 +251,7 @@ export default function TrainingScreen() {
     evaluateSymbol(sym, 'NSE')
       .then((ev) => {
         setCheck({ loading: false, error: null, ev, symbol: sym });
-        setForm(toForm(draftTrade(ev, ev.plan?.side || ev.side || 'long', run, engineConfig)));
+        setForm(toForm(draftTrade(ev, ev.plan?.side || ev.side || 'long', run, engineConfig, 0, openAmount)));
       })
       .catch((e) => setCheck({ loading: false, error: errorText(e), ev: null, symbol: sym }));
   };
@@ -264,16 +266,18 @@ export default function TrainingScreen() {
   // Switch buy / sell: stop and target flip around the entry; quantity re-sized unless you typed one.
   const pickSide = (next) => {
     if (!form || next === form.side) return;
-    const d = draftTrade(ev, next, run, engineConfig, num(form.entry));
+    const d = draftTrade(ev, next, run, engineConfig, num(form.entry), openAmount);
     setForm({ ...toForm(d), entry: form.entry, qty: form.qtyTouched ? form.qty : d.quantity ? String(d.quantity) : '', qtyTouched: form.qtyTouched });
   };
   const setField = (k) => (v) => setForm((f) => ({ ...f, [k]: v, ...(k === 'qty' ? { qtyTouched: true } : {}) }));
-  // Quantity for 1% risk to the stop you've set (or the engine's, if yours isn't valid yet).
+  // Quantity for 1% risk to the stop you've set (capped by the free buying power).
   const resize = () => {
-    const yours = checkTrade(run, { ...draft, quantity: 1 }).ok;
-    const sized = yours ? draftTrade({ plan: { entry: draft.entry, stop: draft.stop, target: draft.target } }, side, run, engineConfig) : draftTrade(ev, side, run, engineConfig, num(form.entry));
-    setForm((f) => ({ ...f, qty: sized.quantity ? String(sized.quantity) : f.qty, qtyTouched: false }));
+    const sized = trainingSize(run, engineConfig, { side, entry: draft.entry, stop: draft.stop });
+    const qty = Math.min(sized.ok ? sized.quantity : 0, maxShares(run, draft.entry, openAmount));
+    setForm((f) => ({ ...f, qty: qty ? String(qty) : f.qty, qtyTouched: true }));
   };
+  // The most shares the free buying power buys (₹20,000 × 5 = ₹1,00,000).
+  const toMax = () => setForm((f) => ({ ...f, qty: String(maxShares(run, num(f.entry), openAmount)), qtyTouched: false }));
 
   const take = () => {
     const now = new Date().toISOString();
@@ -457,9 +461,14 @@ export default function TrainingScreen() {
                                 {valid.rewardRisk ? ` · reward ${valid.rewardRisk}× risk` : ''}{'\n'}
                                 Est. charges {inr(valid.chargesAtTarget)} at target · {inr(valid.chargesAtStop)} at stop
                               </Text>
-                              <TouchableOpacity onPress={resize} accessibilityLabel="Size the quantity to 1% risk">
-                                <Text style={[styles.link, { color: PURPLE }]}>Size to 1%</Text>
-                              </TouchableOpacity>
+                              <View style={styles.sizeBtns}>
+                                <TouchableOpacity onPress={toMax} accessibilityLabel="Most shares the buying power allows">
+                                  <Text style={[styles.link, { color: PURPLE }]}>Max</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity onPress={resize} accessibilityLabel="Size the quantity to 1% risk">
+                                  <Text style={[styles.link, { color: PURPLE }]}>1% risk</Text>
+                                </TouchableOpacity>
+                              </View>
                             </View>
                             {!agrees ? (
                               <Text style={[styles.tiny, { color: AMBER }]}>
@@ -563,6 +572,7 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 11, fontWeight: '700', marginBottom: 3 },
   fieldInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15, fontWeight: '700' },
   link: { fontSize: 12, fontWeight: '800' },
+  sizeBtns: { alignItems: 'flex-end', gap: 8 },
   evState: { fontSize: 14, fontWeight: '800' },
   tradeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   tradeName: { fontSize: 13, fontWeight: '700' },
