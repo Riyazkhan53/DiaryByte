@@ -12,7 +12,7 @@ import { learnedBump } from './learn.js';
 import { hhmm, marketOf, marketParts, sessionTimes } from './time.js';
 
 // Bump when checks, weights or gates change, so past results stay traceable.
-export const RULE_VERSION = 'intraday-v8';
+export const RULE_VERSION = 'intraday-v9';
 
 export const STATES = {
   BUY: 'BUY CANDIDATE',
@@ -40,8 +40,19 @@ export const RSI_OVERSOLD = 30;
 export const RSI_EXTREME = 10; // 80 / 20 costs more
 export const RSI_PENALTY = 10;
 export const RSI_EXTREME_PENALTY = 20;
-export const STRETCH_ATR = 3; // price more than this × ATR from VWAP
+export const STRETCH_ATR = 2; // price more than this × ATR from VWAP
 export const STRETCH_PENALTY = 10;
+// Late entry (a hard block, not points): the move has already been made when
+// the last LATE_CANDLES candles ran this × ATR in the signal's direction, or
+// price is this far past EMA 9. Entering then means buying the top / selling
+// the bottom of the move; wait for a pullback instead.
+export const LATE_CANDLES = 4;
+export const LATE_RUN_ATR = 2;
+export const LATE_EMA9_ATR = 1.5;
+// Pullback entry: in a set trend, a dip to EMA 9 / 20 (within this × ATR) in
+// the last few candles, then a candle back in the trend's direction.
+export const PULLBACK_TOUCH_ATR = 0.3;
+export const PULLBACK_CANDLES = 3;
 // No new entries this close to the square-off (NSE: 15:20; per market in time.js).
 export const LAST_ENTRY = '14:45';
 
@@ -54,6 +65,10 @@ const GATE_INFO = {
   vwap: { label: 'VWAP', action: (long) => `Wait for a 5-minute close ${long ? 'above' : 'below'} VWAP` },
   volume: { label: 'Volume', action: () => 'Wait for volume confirmation' },
   trend15: { label: '15-min trend', action: (long) => `Wait for the 15-minute trend to turn ${long ? 'up' : 'down'}` },
+  late: {
+    label: 'Not late (fresh move)',
+    action: (long) => `Don't chase: wait for a pullback to EMA 9 / VWAP, then a ${long ? 'green' : 'red'} candle back in the trend`,
+  },
   risk: { label: 'Risk budget', action: () => 'Skip this one: the stop does not fit your risk budget' },
   dailyLimit: { label: 'Daily loss limit', action: () => 'Stop for today: the daily loss limit is reached' },
   positions: { label: 'Open positions', action: () => 'Manage or close the open position first' },
@@ -166,6 +181,24 @@ export function evaluateSignal({ symbol, candles5, candles15, now = Date.now(), 
     const body = long ? candle.close > candle.open : candle.close < candle.open;
     return beyond && body && volRatio != null && volRatio >= BREAKOUT_VOLUME_RATIO;
   };
+  // Pullback entry: trend set (EMA 20 vs 50 and the 15-minute trend), a recent
+  // candle dipped to EMA 9 / 20, and the signal candle closes back the trend's
+  // way beyond EMA 9: in near the start of the next leg, not at its end.
+  const pullback = (long) => {
+    if (!ready(price, ind.ema9, ind.ema20, ind.ema50, ind.atr) || !candle || !ind.trend15) return null;
+    const trend = long ? ind.ema20 > ind.ema50 && ind.trend15.up : ind.ema20 < ind.ema50 && ind.trend15.down;
+    if (!trend) return false;
+    const zone = ind.atr * PULLBACK_TOUCH_ATR;
+    const recent = c5.slice(-1 - PULLBACK_CANDLES, -1);
+    const touched = recent.some((c) => (long ? c.low <= Math.max(ind.ema9, ind.ema20) + zone : c.high >= Math.min(ind.ema9, ind.ema20) - zone));
+    const turned = long ? candle.close > candle.open && price > ind.ema9 : candle.close < candle.open && price < ind.ema9;
+    return touched && turned;
+  };
+  // How far the move has already run: over the last LATE_CANDLES candles, and
+  // from EMA 9, in ATRs, signed for each side (positive = in that side's favour).
+  const runBack = c5.length > LATE_CANDLES ? c5[c5.length - 1 - LATE_CANDLES].close : null;
+  const runAtr = ready(price, runBack, ind.atr) && ind.atr > 0 ? (price - runBack) / ind.atr : null;
+  const fromEma9Atr = ready(price, ind.ema9, ind.atr) && ind.atr > 0 ? (price - ind.ema9) / ind.atr : null;
   const rows = [
     ['ema20', 'Price vs EMA 20', 10, ready(price, ind.ema20) ? price > ind.ema20 : null, ready(price, ind.ema20) ? price < ind.ema20 : null],
     ['emaTrend', 'EMA 20 vs EMA 50', 10, ready(ind.ema20, ind.ema50) ? ind.ema20 > ind.ema50 : null, ready(ind.ema20, ind.ema50) ? ind.ema20 < ind.ema50 : null],
@@ -176,6 +209,7 @@ export function evaluateSignal({ symbol, candles5, candles15, now = Date.now(), 
     ['volume', 'Volume vs same-session 20-candle avg', 15, volOk, volOk],
     ['trend15', '15-minute trend', 10, ind.trend15 ? ind.trend15.up : null, ind.trend15 ? ind.trend15.down : null],
     ['breakout', 'Range breakout (confirmed)', 10, breakout(true), breakout(false)],
+    ['pullback', 'Pullback in the trend (early entry)', 10, pullback(true), pullback(false)],
   ];
   const checks = rows.map(([id, name, weight, long, short]) => ({ id, name, weight, long, short }));
   const raw = {
@@ -254,6 +288,21 @@ export function evaluateSignal({ symbol, candles5, candles15, now = Date.now(), 
             : undefined,
       },
       { id: 'trend15', pass: !!trendCheck, note: `15-minute trend must be ${isLong ? 'up' : 'down'}` },
+      (() => {
+        const run = runAtr == null ? null : isLong ? runAtr : -runAtr;
+        const past = fromEma9Atr == null ? null : isLong ? fromEma9Atr : -fromEma9Atr;
+        const ranFar = run != null && run >= LATE_RUN_ATR;
+        const stretched = past != null && past >= LATE_EMA9_ATR;
+        return {
+          id: 'late',
+          pass: !ranFar && !stretched,
+          note: ranFar
+            ? `Late: the move already ran ${round(run)}× ATR in ${LATE_CANDLES} candles (limit ${LATE_RUN_ATR}×)`
+            : stretched
+              ? `Late: price is ${round(past)}× ATR past EMA 9 (limit ${LATE_EMA9_ATR}×)`
+              : `Fresh: ${run != null ? `${round(run)}× ATR in ${LATE_CANDLES} candles` : 'move not measured'}${past != null ? `, ${round(past)}× ATR from EMA 9` : ''}`,
+        };
+      })(),
       {
         id: 'risk',
         pass: plan.ok,
@@ -347,7 +396,7 @@ export function evaluateSignal({ symbol, candles5, candles15, now = Date.now(), 
       reasons.push(...sideFails.map((g) => g.note));
       // A required setup gate first (no score helps while one fails), then
       // chasing, then anything else (time, limits).
-      const setupFail = sideFails.find((g) => ['vwap', 'volume', 'trend15'].includes(g.id));
+      const setupFail = sideFails.find((g) => ['late', 'vwap', 'volume', 'trend15'].includes(g.id));
       nextAction = setupFail
         ? setupFail.action
         : sideFails.length && !chasing
@@ -418,6 +467,8 @@ export function evaluateSignal({ symbol, candles5, candles15, now = Date.now(), 
       volumeCandles: ind.vol.count,
       volumeBasis: ind.vol.basis,
       stretchAtr: round(stretchAtr),
+      runAtr: round(runAtr),
+      fromEma9Atr: round(fromEma9Atr),
       resistance: around.above[0]?.price ?? null,
       support: around.below[0]?.price ?? null,
       rangeHigh: round(ind.range?.high),
