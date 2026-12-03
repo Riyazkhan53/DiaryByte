@@ -12,7 +12,7 @@
 // each spend added in `spendAmounts`, so editing or deleting the spend
 // changes the bill to match.
 
-import { addMonths, billMonth, dueDateFor, isRecurringBill, sectionOf } from './debts';
+import { addMonths, billMonth, dueDateFor, isRecurringBill, markDuePaid, markDueUnpaid, sectionOf } from './debts';
 
 export const SPEND_SOURCES = [
   { key: 'card', label: 'Credit card', icon: 'card-outline', color: '#FF9500' },
@@ -129,10 +129,12 @@ export function syncSpendCardBill(debts, spend, spendId = spend?.id, newBillNote
     if (share == null) return bill;
     changed = true;
     const { [spendId]: _gone, ...rest } = bill.spendAmounts;
+    const { [spendId]: _counted, ...countedRest } = bill.countedAmounts || {};
     return {
       ...bill,
       amount: round2(Math.max(0, (Number(bill.amount) || 0) - share)),
       spendAmounts: rest,
+      countedAmounts: countedRest,
       updatedAt: now,
     };
   });
@@ -146,6 +148,9 @@ export function syncSpendCardBill(debts, spend, spendId = spend?.id, newBillNote
   const amount = Number(spend?.amount) || 0;
   if (!spend || spend.source !== 'card' || amount <= 0 || !spend.month) return changed ? next : debts;
   const month = cardBillMonth(spend.month);
+  // Already in My Expenditure (a bill / expense paid by card, or a Total Spend
+  // entry added to expenses): paying the card bill won't count it again.
+  const counted = spend.counted || spend.addToExpenses ? { [spend.id]: amount } : {};
   const bills = next.filter((bill) => isCardBill(bill) && sameCard(bill, spend));
   const target = bills.find((bill) => billMonth(bill) === month);
   if (target) {
@@ -155,6 +160,7 @@ export function syncSpendCardBill(debts, spend, spendId = spend?.id, newBillNote
             ...bill,
             amount: round2((Number(bill.amount) || 0) + amount),
             spendAmounts: { ...(bill.spendAmounts || {}), [spend.id]: amount },
+            countedAmounts: { ...(bill.countedAmounts || {}), ...counted },
             updatedAt: now,
           }
         : bill
@@ -180,19 +186,53 @@ export function syncSpendCardBill(debts, spend, spendId = spend?.id, newBillNote
     note: newBillNote,
     fromSpends: true,
     spendAmounts: { [spend.id]: amount },
+    countedAmounts: counted,
     createdAt: now,
     updatedAt: now,
   };
   return [bill, ...next];
 }
 
-// Shares keyed 'invest:…' came from My Investments, not Total Spend.
+// Shares keyed 'invest:…' came from My Investments, 'exp:…' from bills and
+// expenses paid by card; the rest from Total Spend.
 export const isInvestShare = (key) => key.startsWith('invest:');
+export const isExpenseShare = (key) => key.startsWith('exp:');
+
+/** Total a card bill got from bills / expenses paid by card, and how many. */
+export function expenseShare(bill) {
+  const shares = Object.entries(bill.spendAmounts || {})
+    .filter(([key]) => isExpenseShare(key))
+    .map(([, n]) => n);
+  return { amount: round2(shares.reduce((sum, n) => sum + (Number(n) || 0), 0)), count: shares.length };
+}
+
+/** What of a card bill is already in My Expenditure (not to be counted again when it's paid). */
+export const countedShare = (bill) => round2(Object.values(bill?.countedAmounts || {}).reduce((sum, n) => sum + (Number(n) || 0), 0));
+
+/** The card-bill key for an expense (bill payments use their bill's key, so re-paying replaces it). */
+export const expenseCardKey = (expense) => `exp:${expense.sourceId || expense.id}`;
+
+/**
+ * Bring a card bill in line with an expense paid by credit card
+ * ({ paidVia: 'card', cardId, cardLabel }): its amount goes on that card's
+ * bill for the month after the expense's month. Pass `expense` null with its
+ * key to take it back off (deleted, or no longer paid by card).
+ */
+export function syncExpenseCardBill(debts, expense, key = expense ? expenseCardKey(expense) : null, note = 'Includes bills / expenses paid by card') {
+  if (!key) return debts;
+  if (!expense || expense.paidVia !== 'card') return syncSpendCardBill(debts, null, key, note);
+  return syncSpendCardBill(
+    debts,
+    { id: key, source: 'card', amount: Number(expense.amount) || 0, month: expense.month, cardId: expense.cardId, cardLabel: expense.cardLabel, counted: true },
+    key,
+    note
+  );
+}
 
 /** Total a card bill got from Total Spend entries, and how many. */
 export function spendShare(bill) {
   const shares = Object.entries(bill.spendAmounts || {})
-    .filter(([key]) => !isInvestShare(key))
+    .filter(([key]) => !isInvestShare(key) && !isExpenseShare(key))
     .map(([, n]) => n);
   return { amount: round2(shares.reduce((sum, n) => sum + (Number(n) || 0), 0)), count: shares.length };
 }
@@ -203,4 +243,30 @@ export function investShare(bill) {
     .filter(([key]) => isInvestShare(key))
     .map(([, n]) => n);
   return { amount: round2(shares.reduce((sum, n) => sum + (Number(n) || 0), 0)), count: shares.length };
+}
+
+/**
+ * Mark a due (EMI / bill) paid or unpaid, optionally paid with a credit card
+ * (`card`: { id, label }). Paid by card: its expense is tagged paidVia 'card'
+ * and the amount goes on that card's bill for the month after `thisMonth`
+ * (or after the due's month, if later); that card bill won't count it again.
+ * Returns { debts, expenses }.
+ */
+export function payDueWith(due, paid, debts, expenses, card, thisMonth) {
+  const result = paid ? markDuePaid(due, debts, expenses) : markDueUnpaid(due, debts, expenses);
+  let nextDebts = result.debts;
+  let nextExpenses = result.expenses;
+  if (paid && card) {
+    const now = new Date().toISOString();
+    nextExpenses = nextExpenses.map((e) => (e.sourceId === due.key ? { ...e, paidVia: 'card', cardId: card.id, cardLabel: card.label, updatedAt: now } : e));
+    const exp = nextExpenses.find((e) => e.sourceId === due.key);
+    if (exp) nextDebts = syncExpenseCardBill(nextDebts, { ...exp, month: exp.month > thisMonth ? exp.month : thisMonth });
+  } else {
+    // Unpaid again, or paid from the bank: off any card bill it was on.
+    nextDebts = syncExpenseCardBill(nextDebts, null, `exp:${due.key}`);
+  }
+  if (paid && due.kind === 'bill') {
+    nextDebts = nextDebts.map((d) => (d.id === due.debtId ? { ...d, payVia: card ? 'card' : 'bank', payCardId: card ? card.id : undefined } : d));
+  }
+  return { debts: nextDebts, expenses: nextExpenses };
 }

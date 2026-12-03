@@ -70,7 +70,7 @@ export function monthBalance(expenses, months, month) {
 /** Net worth = investments + demat balances + this month's balance − debts. */
 export function netWorth({ investments, debts, expenses, months, demat = [], spends = [] }, month) {
   const invested = investmentsValue(investments);
-  const owed = debtsOutstanding(debts, { spends, investments, months });
+  const owed = debtsOutstanding(debts, { spends, investments, months, expenses });
   const cash = monthBalance(expenses, months, month);
   const trading = dematSummary(demat).total;
   return { investments: invested, demat: trading, debts: owed, cash, total: round2(invested + trading + cash.balance - owed.total) };
