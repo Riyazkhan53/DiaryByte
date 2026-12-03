@@ -139,7 +139,8 @@ const COLLECTIONS = {
   },
   expenditure: {
     // sourceId links an expense to the EMI/bill in "debts" it pays.
-    fields: ['id', 'title', 'amount', 'category', 'month', 'date', 'createdAt', 'sourceId'],
+    // paidVia 'card' (+ cardId, cardLabel): paid by credit card, so it's on that card's next bill.
+    fields: ['id', 'title', 'amount', 'category', 'month', 'date', 'createdAt', 'sourceId', 'paidVia', 'cardId', 'cardLabel', 'updatedAt'],
   },
   cards: {
     fields: [
@@ -265,6 +266,11 @@ const COLLECTIONS = {
       // and whether the bill was created from spends
       'spendAmounts',
       'fromSpends',
+      // card bills: the shares already in My Expenditure (not counted again when paid)
+      'countedAmounts',
+      // other bills: how you paid last time ('bank' | 'card') and with which card
+      'payVia',
+      'payCardId',
     ],
   },
   autopays: {

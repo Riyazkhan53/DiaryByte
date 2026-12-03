@@ -125,9 +125,9 @@ export const cardBalanceAt = (entry) => Date.parse(entry.balanceAt || entry.upda
 /**
  * Charges and bill payments on this card since its last manual update:
  * { charges: [{ key, title, amount, at, kind }], payments: [...] }.
- * `ctx`: { debts, spends, investments, months } (any may be missing).
+ * `ctx`: { debts, spends, investments, months, expenses } (any may be missing).
  */
-export function cardActivity(entry, { debts = [], spends = [], investments = [], months = [] } = {}) {
+export function cardActivity(entry, { debts = [], spends = [], investments = [], months = [], expenses = [] } = {}) {
   const since = cardBalanceAt(entry);
   const charges = [];
   const payments = [];
@@ -143,6 +143,11 @@ export function cardActivity(entry, { debts = [], spends = [], investments = [],
       }
     })
   );
+  expenses.forEach((e) => {
+    if (e.paidVia === 'card' && onCard(entry, e.cardId, e.cardLabel) && stampOf(e) > since) {
+      charges.push({ key: `expense:${e.id}`, title: `${e.title || 'Expense'} (paid by card)`, amount: Number(e.amount) || 0, at: stampOf(e), kind: 'expense' });
+    }
+  });
   months.forEach((m) =>
     (m.incomes || []).forEach((inc) => {
       if (inc.cardId && onCard(entry, inc.cardId, inc.cardLabel) && stampOf(inc) > since) {
@@ -440,10 +445,16 @@ export function markDuePaid(due, debts, expenses) {
     return { ...item, paid: true, paidAt: new Date().toISOString() };
   });
   const withoutOld = expenses.filter((e) => e.sourceId !== due.key);
+  // A card bill: the part already in My Expenditure (bills / expenses paid by
+  // this card) isn't counted again; only the rest is a new expense.
+  const debt = debts.find((d) => d.id === due.debtId);
+  const already = due.kind === 'card' ? Object.values(debt?.countedAmounts || {}).reduce((s, n) => s + (Number(n) || 0), 0) : 0;
+  const amount = Math.round(Math.max(0, (Number(due.amount) || 0) - already) * 100) / 100;
+  if (already > 0 && amount <= 0) return { debts: nextDebts, expenses: withoutOld };
   const expense = {
     id: makeId(),
-    title: due.title,
-    amount: due.amount,
+    title: already > 0 ? `${due.title} (rest; ₹${Math.round(already).toLocaleString('en-IN')} already in expenses)` : due.title,
+    amount,
     category: due.category,
     month: due.month,
     date: expenseDate(due.month, due.dueDate),

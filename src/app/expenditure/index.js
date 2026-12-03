@@ -22,15 +22,14 @@ import {
   dueDateFor,
   duesForMonth,
   dueFromSourceId,
-  markDuePaid,
-  markDueUnpaid,
   ONE_MONTH_LOAN,
   oneMonthAfter,
   shortDate,
 } from '../../utils/debts';
 import { todayKey } from '../../utils/autopay';
 import { isCreditCard, savedCardLabel } from '../../utils/cards';
-import { isSpendExpense } from '../../utils/spends';
+import { isSpendExpense, payDueWith, syncExpenseCardBill } from '../../utils/spends';
+import PaidByChips, { cardChoice } from '../../components/PaidByChips';
 import { parseSipSourceId, reverseInstallment } from '../../utils/sip';
 import HScroll from '../../components/HScroll';
 
@@ -171,6 +170,8 @@ export default function ExpenditureScreen() {
 
   // "This month's amount" for monthly bills whose amount changes
   const [amountDue, setAmountDue] = useState(null);
+  // Paid by credit card (its id) or not (null): for a new expense and for a bill being marked paid.
+  const [payCardId, setPayCardId] = useState(null);
   const [amountDraft, setAmountDraft] = useState('');
 
   // Month picker
@@ -207,24 +208,27 @@ export default function ExpenditureScreen() {
     setTitle('');
     setAmount('');
     setCategory('Food');
+    setPayCardId(null);
     setModalVisible(true);
   };
 
   const addItem = () => {
     const parsed = parseAmount(amount);
     if (!title.trim() || !parsed || parsed <= 0) return;
-    persist([
-      {
-        id: makeId(),
-        title: title.trim(),
-        amount: parsed,
-        category,
-        month: selectedMonth,
-        date: dateForMonth(selectedMonth),
-        createdAt: new Date().toISOString(),
-      },
-      ...items,
-    ]);
+    const card = cardChoice(creditCards, payCardId);
+    const expense = {
+      id: makeId(),
+      title: title.trim(),
+      amount: parsed,
+      category,
+      month: selectedMonth,
+      date: dateForMonth(selectedMonth),
+      createdAt: new Date().toISOString(),
+      ...(card ? { paidVia: 'card', cardId: card.id, cardLabel: card.label } : {}),
+    };
+    persist([expense, ...items]);
+    // Paid by card: on that card's bill for the month after (charged now, or in the expense's month if later).
+    if (card) persistDebts(syncExpenseCardBill(debts, { ...expense, month: expense.month > currentMonth ? expense.month : currentMonth }));
     setModalVisible(false);
   };
 
@@ -257,11 +261,13 @@ export default function ExpenditureScreen() {
           );
           persist(items.filter((i) => i.id !== item.id));
         } else if (due) {
-          const result = markDueUnpaid(due, debts, items);
+          const result = payDueWith(due, false, debts, items, null, currentMonth);
           persistDebts(result.debts);
           persist(result.expenses);
         } else {
           persist(items.filter((i) => i.id !== item.id));
+          // Paid by card: take it back off the card bill.
+          if (item.paidVia === 'card') persistDebts(syncExpenseCardBill(debts, null, `exp:${item.sourceId || item.id}`));
         }
       }
     );
@@ -273,17 +279,20 @@ export default function ExpenditureScreen() {
   const pendingDues = dues.filter((d) => !d.paid);
   const pendingDuesTotal = pendingDues.reduce((sum, d) => sum + d.amount, 0);
 
-  const applyDue = (due, paid) => {
-    const result = paid ? markDuePaid(due, debts, items) : markDueUnpaid(due, debts, items);
+  const applyDue = (due, paid, card = null) => {
+    const result = payDueWith(due, paid, debts, items, card, currentMonth);
     persistDebts(result.debts);
     persist(result.expenses);
   };
 
   const toggleDue = (due) => {
-    const variable = due.recurring && debts.find((d) => d.id === due.debtId)?.variable;
-    if (!due.paid && variable) {
+    const debt = debts.find((d) => d.id === due.debtId);
+    const variable = due.recurring && debt?.variable;
+    // Other bills ask how they were paid (bank / UPI / cash or a credit card).
+    if (!due.paid && (variable || due.kind === 'bill')) {
       setAmountDue(due);
       setAmountDraft(String(due.amount || ''));
+      setPayCardId(debt?.payVia === 'card' && creditCards.some((c) => c.id === debt.payCardId) ? debt.payCardId : null);
       return;
     }
     applyDue(due, !due.paid);
@@ -292,7 +301,7 @@ export default function ExpenditureScreen() {
   const saveAmountPaid = () => {
     const value = parseAmount(amountDraft);
     if (!(value > 0)) return;
-    applyDue({ ...amountDue, amount: value }, true);
+    applyDue({ ...amountDue, amount: value }, true, cardChoice(creditCards, payCardId));
     setAmountDue(null);
   };
 
@@ -1052,6 +1061,7 @@ export default function ExpenditureScreen() {
                         : item.sourceId
                         ? ' · from My Debts'
                         : ''}
+                      {item.paidVia === 'card' ? ` · 💳 ${item.cardLabel || 'credit card'}` : ''}
                     </Text>
                   </View>
                   <Text style={[styles.rowAmount, { color: theme.text }]}>{formatAmount(item.amount)}</Text>
@@ -1122,6 +1132,12 @@ export default function ExpenditureScreen() {
                 );
               })}
             </View>
+            <PaidByChips cards={creditCards} value={payCardId} onChange={setPayCardId} theme={theme} cashLabel="Cash / UPI / bank" />
+            {payCardId ? (
+              <Text style={[styles.modalSub, { color: theme.textMuted, marginTop: 6 }]}>
+                Also added to this card&apos;s {monthLabel(addMonths(selectedMonth > currentMonth ? selectedMonth : currentMonth, 1), true)} bill in My Debts (not counted twice when you pay it).
+              </Text>
+            ) : null}
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={[styles.cancelBtn, { backgroundColor: theme.surfaceAlt }]}
@@ -1370,6 +1386,16 @@ export default function ExpenditureScreen() {
               keyboardType="decimal-pad"
               autoFocus
             />
+            {amountDue?.kind === 'bill' ? (
+              <>
+                <PaidByChips cards={creditCards} value={payCardId} onChange={setPayCardId} theme={theme} />
+                {payCardId ? (
+                  <Text style={[styles.modalSub, { color: theme.textMuted, marginTop: 6 }]}>
+                    Also added to this card&apos;s {monthLabel(addMonths(currentMonth, 1), true)} bill in My Debts.
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={[styles.cancelBtn, { backgroundColor: theme.surfaceAlt }]}

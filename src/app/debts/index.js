@@ -21,7 +21,8 @@ import { confirmDelete } from '../../utils/confirm';
 import { todayKey } from '../../utils/autopay';
 import { savedCardLabel } from '../../utils/cards';
 import { CardOutstandingForm, CardOutstandingList } from '../../components/debts/CardOutstanding';
-import { investShare, spendShare } from '../../utils/spends';
+import { countedShare, expenseShare, investShare, payDueWith, spendShare } from '../../utils/spends';
+import PaidByChips, { cardChoice } from '../../components/PaidByChips';
 import {
   requestWebNotificationPermission,
   webNotificationPermission,
@@ -38,7 +39,6 @@ import {
   isRecurringBill,
   loanSummary,
   markDuePaid,
-  markDueUnpaid,
   monthLabel,
   ONE_MONTH_LOAN,
   oneMonthAfter,
@@ -156,7 +156,7 @@ export default function DebtsScreen() {
   const { items: spends } = useSyncedCollection('spends', '@diarybyte_spends');
   const { items: investmentsList } = useSyncedCollection('investments', '@diarybyte_investments');
   const { items: monthDocs } = useSyncedCollection('months', '@diarybyte_months');
-  const cardCtx = { spends, investments: investmentsList, months: monthDocs };
+  const cardCtx = { spends, investments: investmentsList, months: monthDocs, expenses };
   const thisMonth = currentMonthKey();
   const today = todayKey();
 
@@ -189,6 +189,8 @@ export default function DebtsScreen() {
 
   // "This month's amount" sheet for monthly bills whose amount changes
   const [amountDue, setAmountDue] = useState(null);
+  // Paying an other bill: null = bank / UPI / cash, else the credit card's id.
+  const [payCardId, setPayCardId] = useState(null);
   const [amountDraft, setAmountDraft] = useState('');
 
   // Schedule sheet and manual "update remaining" sheet
@@ -208,8 +210,10 @@ export default function DebtsScreen() {
 
   // ------- paying -------
 
-  const applyPayment = (due, paid) => {
-    const result = paid ? markDuePaid(due, items, expenses) : markDueUnpaid(due, items, expenses);
+  // `card` ({ id, label }): the credit card an other bill was paid with; it
+  // goes on that card's next-month bill (see payDueWith).
+  const applyPayment = (due, paid, card = null) => {
+    const result = payDueWith(due, paid, items, expenses, card, thisMonth);
     persist(result.debts);
     persistExpenses(result.expenses);
   };
@@ -230,10 +234,13 @@ export default function DebtsScreen() {
     );
 
   const toggleBillPaid = ({ item, due }) => {
-    // Monthly bills whose amount changes ask for this month's figure first.
-    if (!due.paid && due.recurring && item.variable) {
+    // Other bills ask how they were paid (bank / UPI / cash or a credit card),
+    // with the amount to confirm; monthly bills whose amount changes need it.
+    if (!due.paid && (due.kind === 'bill' || (due.recurring && item.variable))) {
       setAmountDue(due);
       setAmountDraft(String(due.amount || ''));
+      const lastCard = item.payVia === 'card' ? creditCards.find((c) => c.id === item.payCardId) : null;
+      setPayCardId(lastCard ? lastCard.id : null);
       return;
     }
     applyPayment(due, !due.paid);
@@ -242,7 +249,7 @@ export default function DebtsScreen() {
   const saveAmountPaid = () => {
     const amount = toNum(amountDraft);
     if (!(amount > 0)) return;
-    applyPayment({ ...amountDue, amount }, true);
+    applyPayment({ ...amountDue, amount }, true, cardChoice(creditCards, payCardId));
     setAmountDue(null);
   };
 
@@ -748,6 +755,13 @@ export default function DebtsScreen() {
             <Text style={[styles.cardSub, { color: theme.textMuted }]} numberOfLines={1}>
               Includes {money(spendShare(item).amount)} from {spendShare(item).count} spend
               {spendShare(item).count === 1 ? '' : 's'} in Total Spend
+            </Text>
+          ) : null}
+          {section === 'card' && expenseShare(item).count ? (
+            <Text style={[styles.cardSub, { color: theme.textMuted }]} numberOfLines={1}>
+              Includes {money(expenseShare(item).amount)} for {expenseShare(item).count} bill
+              {expenseShare(item).count === 1 ? '' : 's'} / expense{expenseShare(item).count === 1 ? '' : 's'} paid by card
+              {countedShare(item) > 0 ? ' (already in expenses)' : ''}
             </Text>
           ) : null}
           {section === 'card' && investShare(item).count ? (
@@ -1415,13 +1429,21 @@ export default function DebtsScreen() {
               {amountDue ? `${amountDue.title} · ${monthLabel(amountDue.month)}` : ''}
             </Text>
             <LabeledInput
-              label="Amount paid this month (₹)"
+              label={amountDue?.recurring ? 'Amount paid this month (₹)' : 'Amount paid (₹)'}
               theme={theme}
               value={amountDraft}
               onChangeText={setAmountDraft}
               placeholder="e.g. 1450"
               autoFocus
             />
+            <PaidByChips cards={creditCards} value={payCardId} onChange={setPayCardId} theme={theme} />
+            <Text style={[styles.payHint, { color: theme.textMuted }]}>
+              {payCardId
+                ? `Added to My Expenditure now, and to this card's ${monthLabel(addMonths(thisMonth, 1))} bill. That bill won't count it again when you pay it.`
+                : creditCards.length
+                  ? 'Added to My Expenditure.'
+                  : 'Added to My Expenditure. Save a credit card in Banking & Cards to pay bills by card.'}
+            </Text>
             <ModalActions
               theme={theme}
               onCancel={() => setAmountDue(null)}
@@ -1628,6 +1650,7 @@ const styles = StyleSheet.create({
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
   modal: { borderRadius: 20, padding: 20, maxHeight: '88%' },
   tallModal: { height: '85%' },
+  payHint: { fontSize: 12, lineHeight: 17, marginTop: 8, marginBottom: 4 },
   modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 16 },
   titleTight: { marginBottom: 2 },
   modalSub: { fontSize: 12, marginBottom: 12 },
