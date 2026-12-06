@@ -150,15 +150,41 @@ export default function BankingScreen() {
     return '•'.repeat(num.length - 4) + num.slice(-4);
   };
 
-  const field = (icon, label, value) => (
+  // A copy icon for one value of an account (turns into a tick for a moment).
+  const copyIcon = (item, key, value, label) =>
+    value ? (
+      <TouchableOpacity style={styles.eyeBtn} onPress={() => copyCardField(item, key, String(value))} accessibilityLabel={`Copy ${label}`}>
+        <Ionicons
+          name={copied && copied.id === item.id && copied.key === key ? 'checkmark' : 'copy-outline'}
+          size={16}
+          color={copied && copied.id === item.id && copied.key === key ? theme.success || '#2DA44E' : theme.textSecondary}
+        />
+      </TouchableOpacity>
+    ) : null;
+
+  // `item` + `key`: show a copy button for the value.
+  const field = (icon, label, value, item, key) => (
     <View style={styles.fieldRow}>
       <Ionicons name={icon} size={15} color={theme.textMuted} />
       <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>{label}</Text>
-      <Text style={[styles.fieldValue, { color: theme.textSecondary }]} numberOfLines={1}>
+      <Text style={[styles.fieldValue, { color: theme.textSecondary }]} numberOfLines={1} selectable>
         {value || '—'}
       </Text>
+      {item && key ? copyIcon(item, key, value, label) : null}
     </View>
   );
+
+  // Every detail of an account as one block of text, ready to paste or share.
+  const accountText = (a) =>
+    [
+      a.bankName ? `Bank: ${a.bankName}` : null,
+      a.accountType ? `Account type: ${a.accountType}` : null,
+      a.accountNumber ? `A/C no: ${a.accountNumber}` : null,
+      a.ifsc ? `IFSC: ${a.ifsc}` : null,
+      a.upiId ? `UPI: ${a.upiId}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
   // ------- card actions -------
 
@@ -413,6 +439,16 @@ export default function BankingScreen() {
                         {item.accountType}
                       </Text>
                     </View>
+                    <TouchableOpacity
+                      style={[styles.copyAllBtn, { borderColor: theme.borderNeutral, backgroundColor: theme.surfaceAlt }]}
+                      onPress={() => copyCardField(item, 'all', accountText(item))}
+                      accessibilityLabel={`Copy all ${item.bankName} account details`}
+                    >
+                      <Ionicons name={copied && copied.id === item.id && copied.key === 'all' ? 'checkmark' : 'copy-outline'} size={14} color={theme.textSecondary} />
+                      <Text style={[styles.copyBtnText, { color: theme.textSecondary }]}>
+                        {copied && copied.id === item.id && copied.key === 'all' ? 'Copied' : 'Copy all'}
+                      </Text>
+                    </TouchableOpacity>
                     <TouchableOpacity style={styles.deleteBtn} onPress={() => deleteItem(item.id)}>
                       <Ionicons name="trash-outline" size={20} color={theme.danger} />
                     </TouchableOpacity>
@@ -436,9 +472,10 @@ export default function BankingScreen() {
                         color={theme.textSecondary}
                       />
                     </TouchableOpacity>
+                    {copyIcon(item, 'accountNumber', item.accountNumber, 'account number')}
                   </View>
-                  {field('hash-outline', 'IFSC', item.ifsc)}
-                  {field('phone-portrait-outline', 'UPI', item.upiId)}
+                  {field('barcode-outline', 'IFSC', item.ifsc, item, 'ifsc')}
+                  {field('phone-portrait-outline', 'UPI', item.upiId, item, 'upi')}
                   {item.balance != null
                     ? field(
                         'cash-outline',
@@ -823,6 +860,7 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 13, width: 44 },
   fieldValue: { flex: 1, fontSize: 14 },
   eyeBtn: { padding: 4 },
+  copyAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 5, marginRight: 6 },
 
   // ------- card tiles -------
   cardWrap: { marginBottom: 16 },
