@@ -21,7 +21,7 @@ const MAX_ATTEMPTS = 8; // failed logins per IP per window
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 
 // Market data anyone may read (no personal data behind these).
-const PUBLIC_PREFIXES = ['/health', '/auth/', '/gold-rate', '/quotes', '/usdinr', '/crypto/', '/candles', '/stock-search'];
+const PUBLIC_PREFIXES = ['/health', '/auth/', '/gold-rate', '/quotes', '/splits', '/usdinr', '/crypto/', '/candles', '/stock-search'];
 const isPublicPath = (path) => PUBLIC_PREFIXES.some((p) => path === p || path === p.replace(/\/$/, '') || path.startsWith(p));
 
 let cached = null; // { user, at }

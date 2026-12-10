@@ -182,6 +182,8 @@ const COLLECTIONS = {
       'symbol',
       'exchange',
       'quantity',
+      // splits / bonus issues already applied to the quantity: [{ date, numerator, denominator, before, after, undone? }]
+      'splitsApplied',
       // imported from a demat / broker statement: the ISIN, and when
       'isin',
       'importedFrom',

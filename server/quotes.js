@@ -273,4 +273,42 @@ async function getDailyHistory(symbol, range = '1y') {
   return { symbol: key, name: result.meta?.longName || result.meta?.shortName || null, candles: [...byDay.values()] };
 }
 
-module.exports = { getDailyHistory, getQuotes, getCandles, getIntradayCandles, getIntradayBundle, searchSymbols, isSymbol, getUsdInrOn };
+// Splits (Yahoo also lists Indian bonus issues as splits: a 1:1 bonus is 2-for-1).
+const splitsCache = new Map();
+const SPLITS_CACHE_MS = 12 * 3600 * 1000;
+
+/** Splits in the last 5 years for one symbol: [{ date: 'YYYY-MM-DD', numerator, denominator }]. */
+async function getSplitsFor(symbol) {
+  const key = symbol.toUpperCase();
+  const cached = splitsCache.get(key);
+  if (cached && Date.now() - cached.at < SPLITS_CACHE_MS) return cached.splits;
+  const body = await getJson(`${CHART_URL}${encodeURIComponent(key)}?range=5y&interval=1mo&events=split`);
+  const result = body?.chart?.result?.[0];
+  const offset = result?.meta?.gmtoffset || 0;
+  const splits = Object.values(result?.events?.splits || {})
+    .map((s) => ({
+      date: new Date((Number(s.date) + offset) * 1000).toISOString().slice(0, 10),
+      numerator: Number(s.numerator),
+      denominator: Number(s.denominator),
+    }))
+    .filter((s) => s.numerator > 0 && s.denominator > 0 && s.numerator !== s.denominator)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  splitsCache.set(key, { at: Date.now(), splits });
+  return splits;
+}
+
+/** { splits: { SYMBOL: [...] } } for up to 40 symbols; a symbol that fails is left out. */
+async function getSplits(symbols) {
+  const wanted = [...new Set((symbols || []).filter(isSymbol).map((s) => s.toUpperCase()))].slice(0, 40);
+  const splits = {};
+  for (const s of wanted) {
+    try {
+      splits[s] = await getSplitsFor(s);
+    } catch (error) {
+      console.warn(`[splits] ${s}: ${error.message}`);
+    }
+  }
+  return { splits };
+}
+
+module.exports = { getSplits, getDailyHistory, getQuotes, getCandles, getIntradayCandles, getIntradayBundle, searchSymbols, isSymbol, getUsdInrOn };
