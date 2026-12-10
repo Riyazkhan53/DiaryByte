@@ -196,6 +196,16 @@ function createApp() {
 
   // Stock prices (Indian and US) and today's USD→INR rate.
   // GET /api/quotes?symbols=TCS.NS,AAPL
+  // Stock splits / bonus issues per symbol. GET /api/splits?symbols=TCS.NS,AAPL
+  app.get('/api/splits', async (req, res) => {
+    try {
+      res.json(await require('./quotes').getSplits(String(req.query.symbols || '').split(',').map((s) => s.trim()).filter(Boolean)));
+    } catch (error) {
+      console.error('[api] GET /api/splits failed', error.message);
+      res.status(502).json({ error: 'Split history unavailable' });
+    }
+  });
+
   app.get('/api/quotes', async (req, res) => {
     const symbols = String(req.query.symbols || '')
       .split(',')

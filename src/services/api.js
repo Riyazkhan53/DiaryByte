@@ -39,7 +39,7 @@ const COLLECTIONS = [
 ];
 
 // Market data anyone may read; everything else is the owner's (see server/auth.js).
-const PUBLIC_PATHS = ['/api/health', '/api/auth/', '/api/gold-rate', '/api/quotes', '/api/usdinr', '/api/crypto/', '/api/candles', '/api/stock-search'];
+const PUBLIC_PATHS = ['/api/health', '/api/auth/', '/api/gold-rate', '/api/quotes', '/api/splits', '/api/usdinr', '/api/crypto/', '/api/candles', '/api/stock-search'];
 const isPublic = (path) => PUBLIC_PATHS.some((p) => path.startsWith(p));
 
 async function request(path, options = {}) {
@@ -133,6 +133,11 @@ export function fetchCryptoPricesFromServer(ids) {
 // ₹ per $ on a past date: { date, rate, rateDate } (rateDate = the trading day used).
 export function fetchUsdInrOn(date) {
   return request(`/api/usdinr?date=${encodeURIComponent(date)}`);
+}
+
+/** Splits / bonus issues: { splits: { SYMBOL: [{ date, numerator, denominator }] } }. */
+export function fetchStockSplits(symbols) {
+  return request(`/api/splits?symbols=${encodeURIComponent(symbols.join(','))}`);
 }
 
 export function fetchStockQuotes(symbols) {

@@ -41,7 +41,9 @@ import {
   usdFigures,
   usdValues,
 } from '../../services/stocks';
-import { fetchStockQuotes, fetchUsdInrOn } from '../../services/api';
+import { fetchStockQuotes, fetchStockSplits, fetchUsdInrOn } from '../../services/api';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { applySplits, undoSplit } from '../../utils/splits';
 import { findSameStock, mergeStock } from '../../utils/stockMerge';
 import { applyCryptoPrices, coinPriceLabel, fetchCoinPrices, fetchCryptoPrices, isLinkedCoin, searchCoins } from '../../services/crypto';
 import { addMonths, currentMonthKey, dueDateFor, monthLabel } from '../../utils/debts';
@@ -64,6 +66,8 @@ import DematImportSheet from '../../components/DematImportSheet';
 import { mixSlices } from '../../utils/portfolioMix';
 
 const EXPENSES_KEY = '@diarybyte_expenditure';
+// The day splits were last checked on this device.
+const SPLITS_CHECKED_KEY = '@diarybyte_splits_checked';
 
 // First month a new SIP runs: this month if its day is still to come, else next.
 const firstSipMonth = (day) => {
@@ -287,14 +291,45 @@ export default function InvestmentsScreen() {
     [persist]
   );
 
+  // Splits and bonus issues on linked stocks (checked once a day, or on Refresh):
+  // more shares at a lower price, invested unchanged. Shown in a banner with Undo.
+  const [splitNote, setSplitNote] = useState(null);
+  const checkSplits = useCallback(
+    async (force = false) => {
+      const stocks = itemsRef.current.filter((i) => i.category === 'Stocks' && i.symbol && i.quantity > 0);
+      if (!stocks.length) return;
+      const today = todayKey();
+      if (!force && (await AsyncStorage.getItem(SPLITS_CHECKED_KEY).catch(() => null)) === today) return;
+      const body = await fetchStockSplits([...new Set(stocks.map((i) => i.symbol))]);
+      AsyncStorage.setItem(SPLITS_CHECKED_KEY, today).catch(() => {});
+      const { items: next, applied } = applySplits(itemsRef.current, body?.splits || {}, today);
+      if (!applied.length) return;
+      itemsRef.current = next;
+      persist(next);
+      setSplitNote(applied);
+    },
+    [persist]
+  );
+  const undoSplitNote = (a) => {
+    const next = itemsRef.current.map((i) => (i.id === a.id ? undoSplit(i, a.date) : i));
+    itemsRef.current = next;
+    persist(next);
+    setSplitNote((list) => (list || []).filter((x) => !(x.id === a.id && x.date === a.date)));
+  };
+
   // Re-price linked funds, gold lockers, stocks and crypto whenever the screen opens.
   useEffect(() => {
     if (!loaded) return;
     fetchFundPrices(itemsRef.current).then(applyPrices).catch(() => {});
     fetchGoldRate().then(applyGold).catch(() => {});
-    fetchStockPrices(itemsRef.current).then(applyStocks).catch(() => {});
+    // Splits first, so the new prices value the adjusted quantity.
+    checkSplits()
+      .catch(() => {})
+      .then(() => fetchStockPrices(itemsRef.current))
+      .then(applyStocks)
+      .catch(() => {});
     fetchCryptoPrices(itemsRef.current).then(applyCrypto).catch(() => {});
-  }, [loaded, applyPrices, applyGold, applyStocks, applyCrypto]);
+  }, [loaded, applyPrices, applyGold, applyStocks, applyCrypto, checkSplits]);
 
   // FDs with a rate grow by a day's interest every day.
   useEffect(() => {
@@ -306,6 +341,7 @@ export default function InvestmentsScreen() {
   const refreshPrices = async () => {
     setRefreshing(true);
     try {
+      await checkSplits(true).catch(() => {});
       const [prices, gold, stocks, crypto] = await Promise.all([
         fetchFundPrices(itemsRef.current),
         fetchGoldRate().catch(() => null),
@@ -914,6 +950,28 @@ export default function InvestmentsScreen() {
 
       <View style={styles.content}>
         <SyncRow synced={synced} pulling={pulling} pullInfo={pullInfo} onPull={pullNow} />
+
+        {splitNote?.length ? (
+          <View style={[styles.splitBanner, { backgroundColor: theme.surface, borderColor: theme.primary }]}>
+            <View style={styles.splitHead}>
+              <Ionicons name="git-branch-outline" size={18} color={theme.primary} />
+              <Text style={[styles.splitTitle, { color: theme.text }]}>Split / bonus applied</Text>
+              <TouchableOpacity onPress={() => setSplitNote(null)} accessibilityLabel="Dismiss">
+                <Ionicons name="close" size={18} color={theme.textMuted} />
+              </TouchableOpacity>
+            </View>
+            {splitNote.map((a) => (
+              <View key={`${a.id}:${a.date}`} style={styles.splitRow}>
+                <Text style={[styles.splitText, { color: theme.textSecondary }]}>
+                  <Text style={{ color: theme.text, fontWeight: '700' }}>{a.name}</Text> {a.label} on {shortDate(a.date)}: {a.before} → {a.after} shares (invested unchanged)
+                </Text>
+                <TouchableOpacity onPress={() => undoSplitNote(a)} accessibilityLabel={`Undo the ${a.name} split`}>
+                  <Text style={[styles.splitUndo, { color: theme.primary }]}>Undo</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         <View
           style={[
@@ -2156,6 +2214,12 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { flex: 1, paddingHorizontal: 16, paddingTop: 16 },
   visibleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  splitBanner: { borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 10, gap: 6 },
+  splitHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  splitTitle: { flex: 1, fontSize: 14, fontWeight: '800' },
+  splitRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  splitText: { flex: 1, fontSize: 12, lineHeight: 17 },
+  splitUndo: { fontSize: 13, fontWeight: '800' },
   dematBtn: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 12 },
   dematTitle: { fontSize: 14, fontWeight: '700' },
   dematSub: { fontSize: 11, marginTop: 1 },
